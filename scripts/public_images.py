@@ -21,6 +21,6 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == '__main__':
     STATIC.mkdir(parents=True, exist_ok=True)
     host = os.environ.get('PUBLIC_IMAGES_HOST', '0.0.0.0')
-    port = int(os.environ.get('PUBLIC_IMAGES_PORT', '8765'))
+    port = int(os.environ.get('PUBLIC_IMAGES_PORT', '8766'))
     print(f'Servidor de imagens ativo em {host}:{port}')
     ThreadingHTTPServer((host, port), Handler).serve_forever()

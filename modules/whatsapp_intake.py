@@ -379,8 +379,8 @@ def _process_message(event):
     if isinstance(internal_id, dict) and internal_id.get('remote'):
         remote_fields.append(internal_id['remote'])
     remote_fields = [value for value in remote_fields if value]
-    logger.warning('DEBUG campos=%s remotos=%s dono_final=%s', sorted(payload.keys()), [(str(v).split('@')[0][-4:], '@' + str(v).split('@')[1] if '@' in str(v) else '') for v in remote_fields], _digits(owner)[-4:])
-    logger.warning(
+    logger.debug('DEBUG campos=%s remotos=%s dono_final=%s', sorted(payload.keys()), [(str(v).split('@')[0][-4:], '@' + str(v).split('@')[1] if '@' in str(v) else '') for v in remote_fields], _digits(owner)[-4:])
+    logger.debug(
         'WAHA DIAGNOSTICO: evento=%s fromMe=%r proprietario_configurado=%s identificadores_correspondem=%s',
         event.get('event'),
         payload.get('fromMe'),

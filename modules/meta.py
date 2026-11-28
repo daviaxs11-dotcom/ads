@@ -88,7 +88,7 @@ def publish_page(caption, image_paths):
 
 
 def _public_image_url(image_path, product_id):
-    """Copia a foto para static e devolve URL pública HTTPS para a Meta buscar."""
+    """Copia a mídia para static e devolve URL pública HTTPS para a Meta buscar."""
     base_url = (setting('meta_public_base_url') or '').strip().rstrip('/')
     if not base_url.startswith('https://'):
         raise RuntimeError('Instagram exige URL pública HTTPS para buscar as fotos. Configure a URL pública HTTPS do Vitrine Ads Manager em Configurações > Meta.')
@@ -137,6 +137,45 @@ def publish_instagram(caption, image_paths, product_id=None):
 
     _wait_for_media(creation_id, token)
 
+    published = _check(requests.post(base + '/media_publish', data={
+        'creation_id': creation_id, 'access_token': token,
+    }, timeout=TIMEOUT))
+    return published.get('id')
+
+
+def publish_page_video(caption, video_path):
+    """Publica um MP4 na Página do Facebook (upload multipart direto)."""
+    token = _token()
+    page_id = setting('meta_page_id')
+    if not token or not page_id:
+        raise RuntimeError('Configure o token de Página e o ID da Página em Configurações > Meta.')
+    path = Path(video_path)
+    if not path.is_file() or path.suffix.lower() != '.mp4':
+        raise RuntimeError('Vídeo MP4 não encontrado para publicar no Facebook.')
+    url = f'https://graph.facebook.com/{_version()}/{page_id}/videos'
+    with path.open('rb') as handle:
+        data = _check(requests.post(
+            url, data={'access_token': token, 'description': caption, 'published': 'true'},
+            files={'source': (path.name, handle, 'video/mp4')}, timeout=600))
+    return data.get('post_id') or data.get('id')
+
+
+def publish_instagram_reel(caption, video_path, product_id=None):
+    """Publica um MP4 como Reel. A Meta precisa buscar o vídeo por URL pública HTTPS."""
+    token = _token()
+    ig_id = setting('meta_ig_user_id')
+    if not token or not ig_id:
+        raise RuntimeError('Configure o token Meta e o ID da conta profissional do Instagram.')
+    video_url = _public_image_url(video_path, product_id or 0)
+    base = f'https://graph.facebook.com/{_version()}/{ig_id}'
+    container = _check(requests.post(base + '/media', data={
+        'media_type': 'REELS', 'video_url': video_url, 'caption': caption,
+        'access_token': token,
+    }, timeout=TIMEOUT))
+    creation_id = container.get('id')
+    if not creation_id:
+        raise RuntimeError('A Meta não retornou o ID do Reel preparado.')
+    _wait_for_media(creation_id, token, max_wait=600)
     published = _check(requests.post(base + '/media_publish', data={
         'creation_id': creation_id, 'access_token': token,
     }, timeout=TIMEOUT))

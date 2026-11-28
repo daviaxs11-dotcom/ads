@@ -1,0 +1,328 @@
+"""Entrada de produtos pelo chat pessoal do WhatsApp via webhook WAHA."""
+import json
+import hmac
+import logging
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+import re
+import threading
+from datetime import datetime
+from contextlib import closing
+from urllib.parse import urlparse
+
+import requests
+
+from modules.db import BASE, conn, execute, init_db, product, save_platform_drafts, save_product, secret, setting
+from modules.images import IMG_DIR, join_images, split_images
+from modules.mercadolivre import fetch_product
+
+logger = logging.getLogger('fashion_ads_whatsapp_intake')
+
+FIELD_LABELS = {
+    'title': 'título/nome do produto',
+    'price': 'preço (ex.: R$ 89,90)',
+    'description': 'descrição do produto',
+    'color': 'cor',
+    'sizes': 'tamanhos disponíveis (ex.: P, M, G)',
+    'images': 'foto do produto (envie uma imagem como anexo)',
+}
+
+
+def _env_file_value(name):
+    p = BASE / '.env.waha'
+    if not p.is_file():
+        return ''
+    for line in p.read_text('utf-8', errors='ignore').splitlines():
+        line = line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            k, v = line.split('=', 1)
+            if k.strip() == name:
+                return v.strip().strip('"').strip("'")
+    return ''
+
+
+def webhook_token():
+    return secret('WAHA_WEBHOOK_TOKEN') or os.environ.get('WAHA_WEBHOOK_TOKEN') or _env_file_value('WAHA_WEBHOOK_TOKEN')
+
+
+def owner_number():
+    return (secret('WAHA_OWNER_NUMBER') or setting('waha_owner_number') or '').strip()
+
+
+def _digits(value):
+    return re.sub(r'\D', '', str(value or '').split('@')[0])
+
+
+def _same_owner(jid, owner):
+    a, b = _digits(jid), _digits(owner)
+    return bool(a and b and (a == b or a.endswith(b) or b.endswith(a)))
+
+
+def _waha_headers():
+    key = secret('WAHA_API_KEY') or setting('waha_api_key') or _env_file_value('WAHA_API_KEY')
+    h = {}
+    if key:
+        h['X-Api-Key'] = key
+    return h
+
+
+def _send(chat_id, text):
+    base = (secret('WAHA_BASE_URL') or setting('waha_base_url', 'http://127.0.0.1:3000')).rstrip('/')
+    session = setting('waha_session', 'default') or 'default'
+    r = requests.post(base + '/api/sendText', headers={**_waha_headers(), 'Content-Type': 'application/json'},
+                      json={'session': session, 'chatId': chat_id, 'text': text}, timeout=30)
+    if not r.ok:
+        raise RuntimeError(f'WAHA sendText HTTP {r.status_code}: {r.text[:250]}')
+
+
+def _get_pending(chat_id):
+    with closing(conn()) as c:
+        row = c.execute('SELECT * FROM whatsapp_intake WHERE chat_id=?', (chat_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def _save_pending(chat_id, data, missing, image_paths=None):
+    now = datetime.now().isoformat(timespec='seconds')
+    images = list(image_paths or [])
+    with closing(conn()) as c, c:
+        c.execute('''INSERT INTO whatsapp_intake(chat_id,data_json,missing_json,image_paths,updated_at)
+                     VALUES(?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET
+                     data_json=excluded.data_json,missing_json=excluded.missing_json,
+                     image_paths=excluded.image_paths,updated_at=excluded.updated_at''',
+                  (chat_id, json.dumps(data, ensure_ascii=False), json.dumps(missing, ensure_ascii=False),
+                   join_images(images), now))
+
+
+def _clear_pending(chat_id):
+    with closing(conn()) as c, c:
+        c.execute('DELETE FROM whatsapp_intake WHERE chat_id=?', (chat_id,))
+
+
+def _claim_event(event_id):
+    if not event_id:
+        return True
+    try:
+        execute('INSERT INTO whatsapp_events(event_id,created_at) VALUES(?,?)',
+                (event_id, datetime.now().isoformat(timespec='seconds')))
+        return True
+    except Exception:
+        return False
+
+
+def _download_incoming_image(payload):
+    media = payload.get('media') or {}
+    url = media.get('url')
+    if not url:
+        raise RuntimeError('O WAHA recebeu a imagem, mas não forneceu uma URL de mídia para baixar.')
+    base = (secret('WAHA_BASE_URL') or setting('waha_base_url', 'http://127.0.0.1:3000')).rstrip('/')
+    parsed = urlparse(url)
+    # Evita buscar URLs externas arbitrárias: mídia deve vir do host WAHA configurado.
+    if parsed.hostname not in ('localhost', '127.0.0.1', 'waha', 'host.docker.internal'):
+        raise RuntimeError('A URL da imagem recebida não pertence ao servidor WAHA configurado.')
+    target = url if parsed.scheme else base + '/' + url.lstrip('/')
+    r = requests.get(target, headers=_waha_headers(), timeout=45)
+    r.raise_for_status()
+    mime = r.headers.get('Content-Type', media.get('mimetype', 'image/jpeg')).split(';')[0].lower()
+    ext = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp'}.get(mime)
+    if not ext:
+        raise RuntimeError('Envie uma foto JPG, PNG ou WEBP.')
+    if len(r.content) > 12 * 1024 * 1024:
+        raise RuntimeError('A foto excede o limite de 12 MB.')
+    IMG_DIR.mkdir(parents=True, exist_ok=True)
+    path = IMG_DIR / (datetime.now().strftime('%Y%m%d%H%M%S') + '_' + os.urandom(4).hex() + ext)
+    path.write_bytes(r.content)
+    return str(path)
+
+
+def _missing(data):
+    missing = [k for k in ('title', 'price', 'description', 'color', 'sizes') if not str(data.get(k) or '').strip()]
+    if not data.get('images'):
+        missing.append('images')
+    return missing
+
+
+def _ask_next(chat_id, data, missing, image_paths):
+    if not missing:
+        _finish_product(chat_id, data, image_paths)
+        return
+    key = missing[0]
+    label = FIELD_LABELS[key]
+    _save_pending(chat_id, data, missing, image_paths)
+    if key == 'images':
+        message = ('Não encontrei uma foto válida do produto. Envie agora uma foto JPG, PNG ou WEBP como anexo. '
+                   'Depois disso vou montar o cadastro e devolver o resumo do anúncio.')
+    else:
+        message = f'Para completar o cadastro, não encontrei o campo *{label}*.\n\nResponda somente com essa informação.\n\nFaltam: ' + ', '.join(FIELD_LABELS[x] for x in missing)
+    _send(chat_id, message)
+
+
+def _finish_product(chat_id, data, image_paths):
+    data['images'] = join_images(image_paths)
+    pid = save_product({
+        'title': data.get('title') or 'Produto importado pelo WhatsApp',
+        'ml_url': data.get('ml_url', ''), 'price': data.get('price', ''),
+        'description': data.get('description', ''), 'category': data.get('category', 'Outros'),
+        'sizes': data.get('sizes', ''), 'color': data.get('color', ''), 'images': data['images'],
+    })
+    try:
+        from modules.copywriter import generate_platform_captions
+        captions = generate_platform_captions(product(pid))
+        save_platform_drafts(pid, captions)
+        draft_status = 'Os cinco rascunhos foram gerados (Facebook, Instagram, TikTok, WhatsApp e YouTube).'
+    except Exception as exc:
+        draft_status = f'Produto salvo, mas não consegui gerar os anúncios: {exc}'
+    summary = (
+        '✅ *Cadastro concluído!*\n\n'
+        f'*Produto:* {data.get("title", "Produto")}\n'
+        f'*Preço:* {data.get("price") or "Não informado"}\n'
+        f'*Categoria:* {data.get("category") or "Não informada"}\n'
+        f'*Cor:* {data.get("color") or "Não informada"}\n'
+        f'*Tamanhos:* {data.get("sizes") or "Não informados"}\n'
+        f'*Descrição:* {(data.get("description") or "")[:450]}\n'
+        f'*Fotos:* {len(image_paths)}\n'
+        f'*Link:* {data.get("ml_url", "")}\n\n'
+        f'{draft_status}\nID do produto: #{pid}. Confira os rascunhos no Fashion Ads Manager.'
+    )
+    _clear_pending(chat_id)
+    _send(chat_id, summary)
+
+
+def _process_message(event):
+    payload = event.get('payload') or {}
+    if event.get('event') not in ('message', 'message.any') or payload.get('fromMe') is not True:
+        return
+    owner = owner_number()
+    remote_fields = [payload.get('from'), payload.get('to'), payload.get('chatId')]
+    internal_id = (payload.get('_data') or {}).get('id')
+    if isinstance(internal_id, dict) and internal_id.get('remote'):
+        remote_fields.append(internal_id['remote'])
+    remote_fields = [value for value in remote_fields if value]
+    logger.warning(
+        'WAHA DIAGNOSTICO: evento=%s fromMe=%r proprietario_configurado=%s identificadores_correspondem=%s',
+        event.get('event'),
+        payload.get('fromMe'),
+        bool(owner),
+        [_same_owner(value, owner) for value in remote_fields],
+    )
+    # Em mensagens enviadas a terceiros, fromMe também é true. Exigimos que
+    # todos os identificadores de conversa disponíveis sejam o próprio número.
+    if not owner or not remote_fields or not all(_same_owner(value, owner) for value in remote_fields):
+        return
+    chat_id = payload.get('chatId') or payload.get('to') or payload.get('from')
+    # O modo é intencionalmente restrito ao chat pessoal do próprio número conectado.
+    body = (payload.get('body') or '').strip()
+    pending = _get_pending(chat_id)
+    if pending and body.lower() in ('cancelar', 'cancela', 'parar'):
+        _clear_pending(chat_id)
+        _send(chat_id, 'Cadastro interrompido. Quando quiser, envie um novo link do Mercado Livre.')
+        return
+    if pending:
+        data = json.loads(pending['data_json'])
+        missing = json.loads(pending['missing_json'])
+        paths = split_images(pending.get('image_paths', ''))
+        if payload.get('hasMedia'):
+            try:
+                paths.append(_download_incoming_image(payload))
+                data['images'] = join_images(paths)
+                missing = [m for m in missing if m != 'images']
+            except Exception as exc:
+                _send(chat_id, f'Não consegui usar essa imagem: {exc}\nTente enviar novamente em JPG, PNG ou WEBP.')
+                return
+        elif missing:
+            key = missing[0]
+            if key == 'images':
+                _send(chat_id, 'Ainda preciso da foto. Envie a imagem como anexo, não como link.')
+                return
+            if not body:
+                _send(chat_id, f'Não recebi o campo {FIELD_LABELS[key]}. Envie essa informação em texto.')
+                return
+            data[key] = body
+            missing = missing[1:]
+        _ask_next(chat_id, data, missing, paths)
+        return
+
+    # Um novo fluxo começa somente com um link válido do Mercado Livre.
+    match = re.search(r'https?://\S+', body)
+    if not match:
+        return
+    url = match.group(0).rstrip('.,);]')
+    host = (urlparse(url).hostname or '').lower()
+    if not (host == 'meli.la' or host.endswith('mercadolivre.com.br') or host.endswith('mercadolivre.com') or host.endswith('mercadolibre.com')):
+        return
+    _send(chat_id, '🔎 Recebi o link! Estou consultando o produto no Mercado Livre. Já retorno pedindo somente os dados que não encontrar.')
+    try:
+        data = fetch_product(url)
+        data['ml_url'] = url
+        paths = []
+        # Baixa imagens automaticamente; links inacessíveis serão solicitados no chat.
+        from modules.mercadolivre import download_images
+        paths = download_images(data.get('images') or [])
+        data['images'] = join_images(paths)
+        missing = _missing(data)
+        _ask_next(chat_id, data, missing, paths)
+    except Exception as exc:
+        _send(chat_id, f'Não consegui importar esse link automaticamente: {exc}\n\nConfira se é um anúncio público do Mercado Livre e envie o link novamente.')
+
+
+def _background(event):
+    try:
+        _process_message(event)
+    except Exception as exc:
+        logger.exception('Erro no fluxo de cadastro WhatsApp: %s', exc)
+
+
+class WebhookHandler(BaseHTTPRequestHandler):
+    def _json(self, status, payload):
+        raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path == '/health':
+            self._json(200, {'ok': True, 'service': 'fashion-ads-whatsapp-intake'})
+        else:
+            self._json(404, {'ok': False, 'error': 'not_found'})
+
+    def do_POST(self):
+        expected = webhook_token()
+        expected_path = f'/webhook/{expected}' if expected else ''
+        if not expected or not hmac.compare_digest(self.path.split('?', 1)[0], expected_path):
+            self._json(401, {'ok': False, 'error': 'unauthorized'})
+            return
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if length <= 0 or length > 2 * 1024 * 1024:
+                self._json(413, {'ok': False, 'error': 'invalid_payload_size'})
+                return
+            event = json.loads(self.rfile.read(length).decode('utf-8'))
+        except (ValueError, UnicodeDecodeError):
+            self._json(400, {'ok': False, 'error': 'invalid_json'})
+            return
+        if event.get('event') not in ('message', 'message.any'):
+            self._json(200, {'ok': True, 'ignored': True})
+            return
+        payload = event.get('payload') or {}
+        if not _claim_event(payload.get('id')):
+            self._json(200, {'ok': True, 'duplicate': True})
+            return
+        threading.Thread(target=_background, args=(event,), daemon=True).start()
+        self._json(202, {'ok': True, 'accepted': True})
+
+    def log_message(self, fmt, *args):
+        logger.info('%s - %s', self.address_string(), fmt % args)
+
+
+def main():
+    init_db()
+    host = os.environ.get('WAHA_WEBHOOK_HOST', '0.0.0.0')
+    port = int(os.environ.get('WAHA_WEBHOOK_PORT', '8765'))
+    server = ThreadingHTTPServer((host, port), WebhookHandler)
+    logger.info('Webhook WAHA ativo em %s:%s', host, port)
+    server.serve_forever()
+
+
+if __name__ == '__main__':
+    main()

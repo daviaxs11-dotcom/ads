@@ -1,66 +1,75 @@
 #!/usr/bin/env bash
+# Inicia todos os serviços do Vitrine Ads Manager.
+#   ./iniciar_fashion_ads.sh            sobe tudo (o que já estiver rodando é mantido)
+#   ./iniciar_fashion_ads.sh status     mostra o estado de cada serviço
+# Variáveis opcionais:
+#   STREAMLIT_PORT=8501   PUBLIC_IMAGES=1 (sobe scripts/public_images.py na porta 8766)
+#   SKIP_WAHA=1           não mexe no Docker/WAHA
 set -u
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+ROOT="$PWD"
+RUN="$ROOT/.run"; LOGS="$ROOT/logs"
+mkdir -p "$RUN" "$LOGS" data
+PY="$ROOT/.venv/bin/python"
+PORT="${STREAMLIT_PORT:-8501}"
 
-cd "$HOME/Área de trabalho/fashion_ads_manager"
-mkdir -p .runtime logs
+ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+fail() { printf '  \033[31m✘\033[0m %s\n' "$*"; }
 
-port_up() {
-    ss -ltnH "sport = :$1" 2>/dev/null | grep -q .
+alive() {  # alive <nome>: o pid do arquivo existe e ainda é um processo Python (evita pid reaproveitado)
+  local f="$RUN/$1.pid" pid
+  [ -f "$f" ] || return 1
+  pid=$(cat "$f" 2>/dev/null)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q -E "python|streamlit"
 }
 
-echo "Iniciando Vitrine Ads Manager..."
+start() {  # start <nome> <comando...>
+  local name="$1"; shift
+  if alive "$name"; then ok "$name já está rodando (pid $(cat "$RUN/$name.pid"))"; return 0; fi
+  rm -f "$RUN/$name.pid"
+  setsid nohup "$@" >>"$LOGS/$name.log" 2>&1 < /dev/null &
+  echo $! > "$RUN/$name.pid"
+  sleep 1.5
+  if alive "$name"; then ok "$name iniciado (pid $(cat "$RUN/$name.pid")) — log: logs/$name.log"
+  else fail "$name caiu ao iniciar. Últimas linhas do log:"; tail -n 8 "$LOGS/$name.log" | sed 's/^/      /'; return 1; fi
+}
 
-echo "WAHA e webhook do WhatsApp não serão iniciados pelo projeto."
-
-if ! port_up 8765; then
-    nohup .venv/bin/python scripts/public_images.py \
-        >> logs/images.log 2>&1 </dev/null &
-    echo $! > .runtime/images.pid
+if [ "${1:-}" = "status" ]; then
+  for n in streamlit webhook scheduler video_worker public_images; do
+    if alive "$n"; then ok "$n rodando (pid $(cat "$RUN/$n.pid"))"; else warn "$n parado"; fi
+  done
+  command -v docker >/dev/null && docker ps --format '{{.Names}} {{.Status}}' 2>/dev/null | grep -i waha | sed 's/^/  WAHA: /'
+  exit 0
 fi
 
-if ! pgrep -f '[c]loudflared tunnel --url http://127.0.0.1:8765' >/dev/null; then
-    nohup cloudflared tunnel --url http://127.0.0.1:8765 \
-        > logs/cloudflared.log 2>&1 </dev/null &
-    echo $! > .runtime/cloudflared.pid
+echo "== Vitrine Ads Manager =="
+[ -x "$PY" ] || { fail "Ambiente virtual não encontrado em .venv. Crie com: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"; exit 1; }
+"$PY" -c "import streamlit" 2>/dev/null || { fail "Streamlit não instalado no .venv. Rode: .venv/bin/pip install -r requirements.txt"; exit 1; }
+"$PY" -c "from modules.db import init_db; init_db()" || { fail "Falha ao preparar o banco de dados."; exit 1; }
+ok "banco de dados pronto"
 
-    for i in $(seq 1 20); do
-        sleep 1
-        PUBLIC_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' logs/cloudflared.log | tail -1 || true)"
-        if [ -n "$PUBLIC_URL" ]; then
-            .venv/bin/python -c \
-                "from modules.db import set_setting; set_setting('meta_public_base_url', '$PUBLIC_URL')"
-            echo "URL pública das imagens atualizada."
-            break
-        fi
-    done
-fi
-
-if ! pgrep -f '[r]un_video_worker.py' >/dev/null; then
-    nohup .venv/bin/python -u run_video_worker.py \
-        >> logs/video_worker.log 2>&1 </dev/null &
-    echo $! > .runtime/video_worker.pid
-    echo "Worker de vídeos iniciado."
+# 1) WAHA (WhatsApp)
+if [ "${SKIP_WAHA:-0}" = "1" ]; then warn "WAHA ignorado (SKIP_WAHA=1)"
+elif ! command -v docker >/dev/null; then warn "Docker não encontrado: WhatsApp/aprovações não funcionarão"
+elif [ ! -f .env.waha ]; then warn ".env.waha ausente (copie de .env.waha.example): WAHA não iniciado"
+elif [ ! -f docker-compose.waha.yml ]; then warn "docker-compose.waha.yml ausente: WAHA não iniciado"
 else
-    echo "Worker de vídeos já está ativo."
+  if docker compose --env-file .env.waha -f docker-compose.waha.yml up -d >>"$LOGS/waha.log" 2>&1; then
+    ok "WAHA ativo (porta do compose: $(grep -oE '127.0.0.1:[0-9]+' docker-compose.waha.yml | head -1)) — confira a mesma URL em Configurações > WhatsApp"
+  else fail "WAHA não subiu (veja logs/waha.log)"; fi
 fi
 
-if ! port_up 8501; then
-    nohup .venv/bin/streamlit run app.py \
-        --server.port 8501 \
-        >> logs/streamlit.log 2>&1 </dev/null &
-    echo $! > .runtime/streamlit.pid
-fi
+# 2) processos Python (cada um independente: se um cair, os outros seguem)
+start webhook      "$PY" -u run_whatsapp_webhook.py
+start video_worker "$PY" -u run_video_worker.py
+start scheduler    "$PY" -u run_scheduler.py
+[ "${PUBLIC_IMAGES:-0}" = "1" ] && start public_images "$PY" -u scripts/public_images.py
 
-for i in $(seq 1 20); do
-    if port_up 8501; then
-        break
-    fi
-    sleep 1
-done
+# 3) painel (por último). enableStaticServing é necessário para o Instagram buscar fotos em /app/static
+start streamlit "$PY" -m streamlit run app.py --server.port "$PORT" --server.headless true \
+  --server.enableStaticServing true --browser.gatherUsageStats false
 
-if port_up 8501; then
-    echo "Vitrine Ads Manager iniciado."
-    xdg-open http://127.0.0.1:8501 >/dev/null 2>&1 &
-else
-    echo "O painel não iniciou. Consulte logs/streamlit.log."
-fi
+echo
+echo "Painel: http://localhost:$PORT   |   Estado: ./iniciar_fashion_ads.sh status   |   Parar: ./parar_fashion_ads.sh"

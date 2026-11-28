@@ -37,9 +37,17 @@ def init_db():
             pub_ids TEXT, note TEXT, created_at TEXT NOT NULL, updated_at TEXT)''')
         c.execute('''CREATE TABLE IF NOT EXISTS whatsapp_events(
             event_id TEXT PRIMARY KEY, created_at TEXT NOT NULL)''')
-        cols = [r['name'] for r in c.execute('PRAGMA table_info(publications)')]
-        if 'claimed_at' not in cols:  # migração de bancos criados na versão anterior
-            c.execute('ALTER TABLE publications ADD COLUMN claimed_at TEXT')
+        c.execute('''CREATE TABLE IF NOT EXISTS video_jobs(
+            product_id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'Pendente',
+            video_path TEXT, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+            next_attempt_at TEXT, locked_at TEXT, created_at TEXT, updated_at TEXT)''')
+        # migração idempotente de bancos criados em versões anteriores
+        cols = {r['name'] for r in c.execute('PRAGMA table_info(publications)')}
+        for col in ('claimed_at', 'media_path', 'media_type', 'approval_sent_at'):
+            if col not in cols:
+                c.execute(f'ALTER TABLE publications ADD COLUMN {col} TEXT')
+        c.execute('CREATE INDEX IF NOT EXISTS idx_pub_status ON publications(status)')
+        c.execute('CREATE INDEX IF NOT EXISTS idx_pub_product ON publications(product_id)')
     try:  # o banco pode guardar o token: só o usuário dono lê/escreve
         os.chmod(DB, 0o600)
     except OSError:
@@ -226,6 +234,10 @@ def release_stale(minutes=15):
 def setting(k, default=''):
     r = query('SELECT value FROM settings WHERE key=?', (k,))
     return r[0]['value'] if r else default
+
+
+def get_setting(k, default=''):
+    return setting(k, default)
 
 
 def set_setting(k, v):

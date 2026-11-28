@@ -125,3 +125,5 @@ resources/free-remotion-templates/build/
 
 # Cópias de segurança adicionais
 *.save
+resources/free-remotion-templates/
+node_modules/
