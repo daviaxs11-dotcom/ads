@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 RUN="$PWD/.run"
-for n in streamlit video_worker scheduler webhook public_images; do
+for n in streamlit video_worker scheduler webhook public_images catalog_sync; do
   f="$RUN/$n.pid"; [ -f "$f" ] || { echo "  - $n: já parado"; continue; }
   pid=$(cat "$f"); 
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then

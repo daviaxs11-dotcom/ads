@@ -1,5 +1,293 @@
 [
   {
+    "id": 115,
+    "title": "Garrafa Térmica 1 Litro Com Termômetro Digital Bebidas Quentes E Frias Para Café Água Chá Leite Gorillaz",
+    "price": "R$ 89,90",
+    "url": "https://meli.la/2EshT9J",
+    "image": "images/115_1c3590aa675c4b61a8f30f6414729d63_ml.jpg",
+    "category": "Alimentos e bebidas"
+  },
+  {
+    "id": 114,
+    "title": "Kit Renovadores Gota De Colágeno E Rosa Mosqueta Kokeshi",
+    "price": "R$ 129,90",
+    "url": "https://meli.la/2Ptzj3b",
+    "image": "images/114_98a5fbb2d51140b18da42c424a1d4347_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 113,
+    "title": "Relógio Orient Masculino MPSS1064P1PX Preto Aço Inoxidável 50m",
+    "price": "R$ 418,04",
+    "url": "https://meli.la/1sLFvsB",
+    "image": "images/113_d24ca874a438411786f6abb47e196604_ml.jpg",
+    "category": "Acessórios"
+  },
+  {
+    "id": 112,
+    "title": "Smart TV 4K 55\" LG QNED Mini LED AI QNED70 2026 Processador α7 Ger9 HDR10 Xbox Bluetooth Wi-Fi AI Search Google Gemini webOS 26 - 55QNED70BSA",
+    "price": "R$ 2.789,90",
+    "url": "https://meli.la/2jk4wgD",
+    "image": "images/112_c2e383a1c79c44ab9a02ac5aecdada65_ml.jpg",
+    "category": "Eletrônicos"
+  },
+  {
+    "id": 111,
+    "title": "Smart Tv Tcl 50 Polegadas Qled 4k P7l Wifi Bluetooth Google Tv Hdr10+ 60 Hz Aipq 50p7l",
+    "price": "R$ 2.049,00",
+    "url": "https://meli.la/1Fzeq8y",
+    "image": "images/111_afd8e48401b243f6bc275f7ddaa7cf5b_ml.jpg",
+    "category": "Eletrônicos"
+  },
+  {
+    "id": 110,
+    "title": "Smart Tv Tcl 32 Polegadas Qled Full Hd S5k Wifi Bluetooth Google Tv 2 Hdmi Hdr10 Dolby Audio 32s5k",
+    "price": "R$ 1.048,97",
+    "url": "https://meli.la/1uPxHMx",
+    "image": "images/110_e5dfa2b8a19a4283b6569896b856bcfb_ml.jpg",
+    "category": "Eletrônicos"
+  },
+  {
+    "id": 109,
+    "title": "Geladeira Consul Frost Free 333 Litros Duplex Branca - CRM40MB - R$ 2.035",
+    "price": "R$ 2.035,00",
+    "url": "https://meli.la/1E5q7Ki",
+    "image": "images/109_7ec18fa1f7cf40ec9e5ebd99f1a92492_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 108,
+    "title": "Samsung Smart TV 50\" Mini LED 4K M75H 26/2027 - R$ 2.199",
+    "price": "R$ 2.199,00",
+    "url": "https://meli.la/2SnbZTH",
+    "image": "images/108_fe3758fa12ba4488930e5f091fb71bba_ml.jpg",
+    "category": "Eletrônicos"
+  },
+  {
+    "id": 107,
+    "title": "Kit 10 Fio Fada Cordão Luz Decoração Artezenato Luzes De Fada Led Pisca 2m 20 Leds Iluminação Pilhas Para Garrafas Árvore De Natal Casamento - R$ 20,89",
+    "price": "R$ 20,89",
+    "url": "https://meli.la/1YHeM4j",
+    "image": "images/107_fe25a2579d97464dba742dadb9a1f5a3_ml.jpg",
+    "category": "Casa e decoração"
+  },
+  {
+    "id": 106,
+    "title": "Cascata Natal Com 8 Funções 400 Leds 10 Metros 110v Branco Quente Extensível Macho Fêmea A Prova D",
+    "price": "R$ 66,39",
+    "url": "https://meli.la/2QPbFsk",
+    "image": "images/106_f13112774d5f4dd48fefafabe43c6994_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 105,
+    "title": "Console PlayStation 5 Slim Digital - Pacote Astro Bot e Gran Turismo 7 - Branco - R$ 4.369",
+    "price": "R$ 4.369,00",
+    "url": "https://meli.la/1HZf2oS",
+    "image": "images/105_e39444605e274cee80fc3735d531a9d2_ml.jpg",
+    "category": "Eletrônicos"
+  },
+  {
+    "id": 104,
+    "title": "Grand Theft Auto 6 Standard Edition - Gta 6 Xbox Series Xs - R$ 549,99",
+    "price": "R$ 549,99",
+    "url": "https://meli.la/1zumv11",
+    "image": "images/104_c883359b3fa64f98b1f25b34dbd96f36_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 103,
+    "title": "Suporte De Mesa Grand Theft Gta6 Preto- Personalizado - R$ 32,90",
+    "price": "R$ 32,90",
+    "url": "https://meli.la/28LTM9A",
+    "image": "images/103_2784772ecba343db8a7e036930511f1a_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 102,
+    "title": "Grand Theft Auto VI - PlayStation 5 - R$ 630",
+    "price": "R$ 630,00",
+    "url": "https://meli.la/2Mp1kq6",
+    "image": "images/102_828b181a04b8426da2a8d8a0ea63c527_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 101,
+    "title": "Celular Samsung Galaxy A57 5g 256gb, 8gb Ram, Recursos Ai Azul-escuro - R$ 2.198",
+    "price": "R$ 2.198,00",
+    "url": "https://meli.la/1wvk4e2",
+    "image": "images/101_53d070059b96439f8c45304961326e84_ml.jpg",
+    "category": "Eletrônicos"
+  },
+  {
+    "id": 100,
+    "title": "Chinelo Asuna Masculino Slide Nuvem Anatomico Macio Original - R$ 69,90",
+    "price": "R$ 69,90",
+    "url": "https://meli.la/138dMBv",
+    "image": "images/100_9cc8c512e6cc4f93852588d08f7c56d9_ml.jpg",
+    "category": "Calçados"
+  },
+  {
+    "id": 99,
+    "title": "Calça Balão Jeans Masculina Marmorizada Streetwear Larga Bag - R$ 73,71",
+    "price": "R$ 73,71",
+    "url": "https://meli.la/197ThqM",
+    "image": "images/99_ecda2ec6d41d4575bc1dbf104e02df30_ml.jpg",
+    "category": "Moda e vestuário"
+  },
+  {
+    "id": 98,
+    "title": "Liquidificador Turbo Power Mondial 550W - L-99 FB - R$ 94,99",
+    "price": "R$ 94,99",
+    "url": "https://meli.la/1npsoTN",
+    "image": "images/98_1fdf5d5d8cdc48aa9659bccca53fe1ce_ml.jpg",
+    "category": "Casa e decoração"
+  },
+  {
+    "id": 97,
+    "title": "ESRB Grand Theft Auto VI GTA VI XBOX Physical - R$ 729,99",
+    "price": "R$ 729,99",
+    "url": "https://meli.la/1TkdCof",
+    "image": "images/97_f441cb8430b34f7fb71f7d4ef8457fa1_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 96,
+    "title": "iPhone 17 256 GB - Azul-névoa - Distribuidor Autorizado - R$ 5.859",
+    "price": "R$ 5.448,87",
+    "url": "https://meli.la/2HrPdEv",
+    "image": "images/96_c25e8f38e5e141e38f0feb93aa773c1d_ml.jpg",
+    "category": "Eletrônicos"
+  },
+  {
+    "id": 95,
+    "title": "Creatina Dux Monohidratada 100% Em Pó 300g Sem Sabor - R$ 32,97",
+    "price": "R$ 32,97",
+    "url": "https://meli.la/1sxGFif",
+    "image": "images/95_f242bd861212434882c317e5852b925c_ml.jpg",
+    "category": "Alimentos e bebidas"
+  },
+  {
+    "id": 94,
+    "title": "Régua Extensão Elétrica 6 Tomadas Filtro Linha 10a Cabo 2 Metros - R$ 28,89",
+    "price": "R$ 28,89",
+    "url": "https://meli.la/2QB7KLS",
+    "image": "images/94_090db4a4b2a74a879e9df370e4553cf8_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 93,
+    "title": "Lanterna Mais Forte Do Mundo Recarregável Tática Potente T9 - Apfer",
+    "price": "R$ 47,04",
+    "url": "https://meli.la/32ZRtyq",
+    "image": "images/93_14b8d6bb573d498ab9e92cf99e07650f_ml.jpg",
+    "category": "Esporte e lazer"
+  },
+  {
+    "id": 92,
+    "title": "Máquina Maquininha Dragão Acabamento Cortar Cabelo Aparador Barba Pelos Elétrica Sem Fio Recarregavel - Dourado 127/220v",
+    "price": "R$ 22,90",
+    "url": "https://meli.la/1xEcaEG",
+    "image": "images/92_3b67730da9df4bd7b93dea554be9c5d8_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 91,
+    "title": "Pisca-pisca Solar De Led Colorido Para Decoração Outdoor 20m",
+    "price": "R$ 26,99",
+    "url": "https://meli.la/1xNZ4rg",
+    "image": "images/91_0409885e23a7492d81a74c95b36d23fb_ml.jpg",
+    "category": "Casa e decoração"
+  },
+  {
+    "id": 90,
+    "title": "Kit 30 Esmaltes Risque Clássicos Mais Vendidos",
+    "price": "",
+    "url": "https://meli.la/23N6QU3",
+    "image": "images/90_ad47f8ab90b84070a6faad6c778151c3_ml.jpg",
+    "category": "Beleza e cuidados"
+  },
+  {
+    "id": 89,
+    "title": "Suplemento em pó Growth Supplements Whey Protein Concentrado sabor Chocolate com Morango 1 kg - R$ 269,9",
+    "price": "R$ 269,90",
+    "url": "https://meli.la/2RTjXZd",
+    "image": "images/89_362c9215c73f479b9ba2db9529c86f91_ml.jpg",
+    "category": "Alimentos e bebidas"
+  },
+  {
+    "id": 88,
+    "title": "Caneta Laser Hytalux Verde Formato Festa Potência 100mW Alcance 100km",
+    "price": "R$ 32,90",
+    "url": "https://meli.la/2JmDKxQ",
+    "image": "images/88_e3a300f0063d4facafc362fe1add9de5_ml.jpg",
+    "category": "Outros"
+  },
+  {
+    "id": 87,
+    "title": "Kit Com 2 Camisetas Masculinas Básicas Slim Hering",
+    "price": "R$ 48,99",
+    "url": "https://meli.la/2Kypw2Q",
+    "image": "images/87_6166939db1164abbbeb3205bb182a81a_ml.jpg",
+    "category": "Esporte e lazer"
+  },
+  {
+    "id": 86,
+    "title": "Console PlayStation5 Slim Disk - Pacote ASTRO BOT e Gran Turismo 7",
+    "price": "",
+    "url": "https://meli.la/22VVJSz",
+    "image": "",
+    "category": "Eletrônicos"
+  },
+  {
+    "id": 85,
+    "title": "Estamos realizando uma verificação de segurança",
+    "price": "",
+    "url": "https://meli.la/2JJhDmn",
+    "image": "",
+    "category": "Outros"
+  },
+  {
+    "id": 84,
+    "title": "Estamos realizando uma verificação de segurança",
+    "price": "",
+    "url": "https://meli.la/1eWG4B8",
+    "image": "",
+    "category": "Outros"
+  },
+  {
+    "id": 83,
+    "title": "Estamos realizando uma verificação de segurança",
+    "price": "",
+    "url": "https://meli.la/2vNfUAS",
+    "image": "",
+    "category": "Outros"
+  },
+  {
+    "id": 82,
+    "title": "Estamos realizando uma verificação de segurança",
+    "price": "",
+    "url": "https://meli.la/1zmyuoH",
+    "image": "",
+    "category": "Outros"
+  },
+  {
+    "id": 81,
+    "title": "Estamos realizando uma verificação de segurança",
+    "price": "",
+    "url": "https://meli.la/2LSgdjG",
+    "image": "",
+    "category": "Outros"
+  },
+  {
+    "id": 80,
+    "title": "Cômoda Rack Pallazio Lolla 4 Gavetas 2 Portas Cinza Madeira Moderna",
+    "price": "",
+    "url": "https://meli.la/1zBVvKp",
+    "image": "",
+    "category": "Outros"
+  },
+  {
     "id": 79,
     "title": "Top Puma Original Feminino Alta Sustentação Academia Fitness Preto Lisa G 44-46 - R$ 48,99",
     "price": "R$ 48,99",

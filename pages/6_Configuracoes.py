@@ -109,19 +109,22 @@ if wa1.button('Testar conexão WAHA', use_container_width=True):
         st.error(f'Falha na conexão WAHA: {exc}')
 if wa2.button('Conectar WhatsApp / gerar QR Code', type='primary', use_container_width=True):
     try:
-        from modules.waha import start_session, qr_code, session_status
-        start_session()
-        status = session_status()
-        state = status.get('status') if isinstance(status, dict) else str(status)
+        from modules.waha import prepare_qr_code
+        with st.spinner('Verificando e preparando a sessão do WhatsApp...'):
+            status, qr = prepare_qr_code()
+        state = status.get('status', 'desconhecido') if isinstance(status, dict) else str(status)
         if state == 'WORKING':
             st.success('Este WhatsApp já está conectado e pronto para uso.')
+        elif qr:
+            st.success('Sessão pronta. Escaneie o QR Code pelo WhatsApp.')
+            st.image(qr, caption='WhatsApp > Aparelhos conectados > Conectar aparelho', width=280)
+            st.info('O QR Code expira rapidamente. Se expirar, clique novamente para gerar outro.')
         else:
-            st.caption(f'Status da sessão: {state}')
-            qr = qr_code()
-            st.image(qr, caption='Escaneie em WhatsApp > Aparelhos conectados > Conectar aparelho', width=280)
-            st.info('O QR Code expira rapidamente. Se não funcionar, clique novamente para gerar outro.')
+            st.warning(f'A sessão respondeu com status: {state}. Tente novamente em alguns segundos.')
     except Exception as exc:
-        st.error(f'Não foi possível iniciar/mostrar o QR Code: {exc}')
+        st.error(f'Não foi possível conectar/mostrar o QR Code: {exc}')
+        st.caption('A sessão não foi apagada. Se o erro persistir, consulte os logs do WAHA.')
+
 try:
     from modules.waha import session_status
     current = session_status()

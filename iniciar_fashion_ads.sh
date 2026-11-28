@@ -37,7 +37,7 @@ start() {  # start <nome> <comando...>
 }
 
 if [ "${1:-}" = "status" ]; then
-  for n in streamlit webhook scheduler video_worker public_images; do
+  for n in streamlit webhook scheduler video_worker public_images catalog_sync; do
     if alive "$n"; then ok "$n rodando (pid $(cat "$RUN/$n.pid"))"; else warn "$n parado"; fi
   done
   command -v docker >/dev/null && docker ps --format '{{.Names}} {{.Status}}' 2>/dev/null | grep -i waha | sed 's/^/  WAHA: /'
@@ -62,6 +62,7 @@ else
 fi
 
 # 2) processos Python (cada um independente: se um cair, os outros seguem)
+start catalog_sync "$PY" -u run_catalog_sync.py
 start webhook      "$PY" -u run_whatsapp_webhook.py
 start video_worker "$PY" -u run_video_worker.py
 start scheduler    "$PY" -u run_scheduler.py

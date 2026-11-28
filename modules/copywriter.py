@@ -13,7 +13,7 @@ from modules.images import split_images
 
 MODEL = 'gemini-3.5-flash'
 logger = logging.getLogger(__name__)
-PLATFORMS = ('Facebook', 'Instagram', 'TikTok', 'stores', 'YouTube')
+PLATFORMS = ('Facebook', 'Instagram', 'YouTube')
 
 
 def _api_key():
@@ -105,7 +105,7 @@ def generate_platform_captions(product, include_price=True, hashtags=True):
         f'Hashtags: {"usar quando fizer sentido" if hashtags else "não usar"}.'
     )
     prompt = f'''Você é um copywriter especialista em comércio eletrônico e marketing de produtos no Brasil, capaz de adaptar o tom ao tipo de produto (moda, eletrônicos, casa, beleza, esporte, alimentos, serviços etc.).
-Crie cinco anúncios diferentes para o mesmo produto, em português brasileiro, um para cada plataforma: Facebook, Instagram, TikTok, stores e YouTube.
+Crie três anúncios diferentes para o mesmo produto, em português brasileiro, para Facebook, Instagram e YouTube.
 
 DADOS DO PRODUTO (use a descrição do Mercado Livre como base principal, complemente com os outros campos e use somente fatos fornecidos; não invente material, composição, especificações técnicas, medidas, voltagem, compatibilidade, estoque, desconto, frete, garantia ou benefícios não informados):
 {facts}
@@ -119,12 +119,10 @@ REGRAS GERAIS:
 REGRAS POR PLATAFORMA:
 - Facebook: texto de venda um pouco mais completo, benefícios comprovados, preço (se permitido) e chamada para ação.
 - Instagram: legenda envolvente, visual, emojis moderados e hashtags relevantes.
-- TikTok: gancho forte nas primeiras palavras, tom espontâneo e conciso, adequado a vídeo curto.
-- stores: mensagem muito curta e direta, fácil de ler em uma imagem/status, com chamada para responder ou comprar. Este canal usará somente a PRIMEIRA foto do produto.
 - YouTube: crie um título chamativo e uma descrição própria para vídeo, com palavras-chave naturais, chamada para ação e hashtags quando apropriado.
 
 Responda SOMENTE com JSON válido, sem markdown, exatamente neste formato:
-{{"Facebook":"...","Instagram":"...","TikTok":"...","stores":"...","YouTube":"..."}}'''
+{{"Facebook":"...","Instagram":"...","YouTube":"..."}}'''
 
     parts = [{'text': prompt}]
     for path in split_images(product.get('images'))[:4]:

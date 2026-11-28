@@ -18,17 +18,13 @@ from modules.theme import page_header
 VIDEO_CHANNELS = [
     "Facebook",
     "Instagram",
-    "WhatsApp Status",
     "YouTube",
-    "TikTok",
 ]
 
 CAPTION_SOURCE = {
     "Facebook": "Facebook",
     "Instagram": "Instagram",
-    "WhatsApp Status": "WhatsApp Status",
     "YouTube": "YouTube",
-    "TikTok": "TikTok",
 }
 
 st.set_page_config(

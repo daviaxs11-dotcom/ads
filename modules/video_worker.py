@@ -13,7 +13,8 @@ from modules.video_generator import generate_product_video
 
 logger = logging.getLogger("fashion_ads_video_worker")
 VIDEO_DIR = (BASE / "data" / "videos").resolve()
-ELIGIBLE = ("Rascunho", "Agendado", "Aguardando aprovação", "Aprovado")
+ELIGIBLE = ("Rascunho", "Agendado", "Aguardando aprovação", "Aprovado", "Falha")
+VIDEO_CHANNELS = ("Facebook", "Instagram", "YouTube")
 
 
 def _now():
@@ -31,28 +32,35 @@ def _valid_video(value):
 
 
 def enqueue_missing_video_jobs():
-    """Descobre anúncios ativos sem vídeo ou ainda sem prévia enviada."""
     rows = query(
-        "SELECT DISTINCT p.id FROM products p JOIN publications x ON x.product_id=p.id "
-        "WHERE p.status='Ativo' AND x.status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado') "
+        "SELECT DISTINCT p.id FROM products p "
+        "JOIN publications x ON x.product_id=p.id "
+        "WHERE p.status='Ativo' AND x.media_type='video' "
+        "AND x.channel IN ('Facebook','Instagram','YouTube') "
+        "AND x.status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha') "
         "ORDER BY p.id"
     )
     queued = 0
+
     for row in rows:
         pid = row["id"]
         pubs = query(
             "SELECT status,media_path,approval_sent_at FROM publications "
-            "WHERE product_id=? AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado')",
+            "WHERE product_id=? AND media_type='video' "
+            "AND channel IN ('Facebook','Instagram','YouTube') "
+            "AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha')",
             (pid,),
         )
+
         needs = any(
             (not _valid_video(r.get("media_path")))
             or (r["status"] == "Aguardando aprovação" and not r.get("approval_sent_at"))
-            or r["status"] in ("Rascunho", "Agendado")
+            or r["status"] in ("Rascunho", "Agendado", "Falha")
             for r in pubs
         )
         if not needs:
             continue
+
         existing = query("SELECT * FROM video_jobs WHERE product_id=?", (pid,))
         if not existing:
             execute(
@@ -62,14 +70,15 @@ def enqueue_missing_video_jobs():
             )
             queued += 1
         elif existing[0]["status"] == "Concluído":
-            # Novos anúncios do mesmo produto podem reutilizar o vídeo já gerado.
             execute(
-                "UPDATE video_jobs SET status='Pendente',next_attempt_at=NULL,last_error=NULL,updated_at=? "
-                "WHERE product_id=? AND status='Concluído'",
+                "UPDATE video_jobs SET status='Pendente',next_attempt_at=NULL,"
+                "last_error=NULL,updated_at=? WHERE product_id=? AND status='Concluído'",
                 (_now(), pid),
             )
             queued += 1
+
     return queued
+
 
 
 def _claim_job():
@@ -115,7 +124,10 @@ def _process_product(pid):
 
     pubs = query(
         "SELECT * FROM publications WHERE product_id=? "
-        "AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado') ORDER BY id",
+        "AND media_type='video' "
+        "AND channel IN ('Facebook','Instagram','YouTube') "
+        "AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha') "
+        "ORDER BY id",
         (pid,),
     )
     if not pubs:
@@ -126,44 +138,65 @@ def _process_product(pid):
     job = query("SELECT video_path FROM video_jobs WHERE product_id=?", (pid,))
     if job and _valid_video(job[0].get("video_path")):
         video_path = job[0]["video_path"]
+
     if not video_path:
         for item in pubs:
             if _valid_video(item.get("media_path")):
                 video_path = item["media_path"]
                 break
+
     if not video_path:
         photos = [x for x in split_images(p.get("images")) if Path(x).is_file()]
         if not photos:
             raise RuntimeError("Produto sem fotos válidas; adicione imagens antes de gerar o vídeo.")
-        caption = next((str(x.get("caption") or "").strip() for x in pubs if x.get("caption")), "")
+        caption = next(
+            (str(x.get("caption") or "").strip() for x in pubs if x.get("caption")),
+            "",
+        )
         video_path = generate_product_video(
             product=p,
             caption=caption or p.get("title") or "Confira este produto",
             duration=20,
             template_id="editorial",
         )
+
     if not _valid_video(video_path):
         raise RuntimeError("O gerador não produziu um MP4 válido dentro de data/videos.")
 
     for item in pubs:
         if item["status"] not in ELIGIBLE:
             continue
+
         old_path = item.get("media_path")
-        if not _valid_video(old_path) or Path(old_path).resolve() != Path(video_path).resolve():
+        same_video = (
+            _valid_video(old_path)
+            and Path(old_path).resolve() == Path(video_path).resolve()
+        )
+
+        if item["status"] == "Falha" or not same_video:
+            next_status = (
+                "Rascunho"
+                if item["status"] in ("Falha", "Aprovado")
+                else item["status"]
+            )
             execute(
-                "UPDATE publications SET media_path=?,media_type='video',approval_sent_at=NULL "
-                "WHERE id=? AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado')",
-                (str(video_path), item["id"]),
+                "UPDATE publications SET media_path=?,media_type='video',"
+                "status=?,error=NULL,approval_sent_at=NULL "
+                "WHERE id=? AND media_type='video' AND status=?",
+                (str(video_path), next_status, item["id"], item["status"]),
             )
 
-    # Só envia IDs ainda pendentes e sem confirmação de envio da prévia.
     pending = query(
         "SELECT id FROM publications WHERE product_id=? "
+        "AND media_type='video' "
+        "AND channel IN ('Facebook','Instagram','YouTube') "
         "AND status IN ('Rascunho','Agendado','Aguardando aprovação') "
-        "AND media_path=? AND (approval_sent_at IS NULL OR status IN ('Rascunho','Agendado')) "
+        "AND media_path=? "
+        "AND (approval_sent_at IS NULL OR status IN ('Rascunho','Agendado')) "
         "ORDER BY id",
         (pid, str(video_path)),
     )
+
     if pending:
         from modules.approval import send_for_approval
 
@@ -180,7 +213,9 @@ def _process_product(pid):
                 (_now(), pub_id),
             )
             logger.info("Produto %s: %s", pid, message)
+
     _mark_job(pid, "Concluído", video_path=video_path)
+
 
 
 def recover_stale_jobs(minutes=15):
@@ -227,17 +262,26 @@ def run_forever(interval=60):
 def dry_run():
     init_db()
     rows = query(
-        "SELECT DISTINCT p.id,p.title FROM products p JOIN publications x ON x.product_id=p.id "
-        "WHERE p.status='Ativo' AND x.status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado') "
+        "SELECT DISTINCT p.id,p.title FROM products p "
+        "JOIN publications x ON x.product_id=p.id "
+        "WHERE p.status='Ativo' AND x.media_type='video' "
+        "AND x.channel IN ('Facebook','Instagram','YouTube') "
+        "AND x.status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha') "
         "ORDER BY p.id"
     )
-    print("Produtos elegíveis para geração/envio de prévia (sem publicar):")
+    print("Publicações de vídeo elegíveis (sem publicar):")
     for row in rows:
         pubs = query(
             "SELECT id,channel,status,media_path,approval_sent_at FROM publications "
-            "WHERE product_id=? AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado') ORDER BY id",
+            "WHERE product_id=? AND media_type='video' "
+            "AND channel IN ('Facebook','Instagram','YouTube') "
+            "ORDER BY id",
             (row["id"],),
         )
-        ids = [f"#{x['id']} {x['channel']} [{x['status']}]" for x in pubs]
+        ids = [
+            f"#{x['id']} {x['channel']} [{x['status']}]"
+            for x in pubs
+        ]
         print(f"Produto {row['id']}: {row['title']} — " + "; ".join(ids))
-    print("Dry-run não gera vídeos, não envia WhatsApp e não publica.")
+    print("Dry-run não gera vídeos, não envia aprovação e não publica.")
+

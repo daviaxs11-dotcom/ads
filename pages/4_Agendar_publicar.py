@@ -17,7 +17,9 @@ CHANNELS = [
     PAGE,
     'Grupos do Facebook (assistido)',
     'Facebook Marketplace (assistido)',
-    'Facebook', 'Instagram', 'TikTok', 'stores', 'YouTube',
+    'Facebook',
+    'Instagram',
+    'YouTube',
 ]
 
 st.set_page_config(page_title='Agendar e publicar', page_icon='📅', layout='wide')

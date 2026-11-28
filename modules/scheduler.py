@@ -24,13 +24,24 @@ def publish_item(publication_id):
         return False, "A publicação precisa estar aprovada pelo WhatsApp antes de ser publicada."
     if row["channel"] not in (PAGE, "Facebook", "Instagram", "stores", "YouTube"):
         return False, "Este canal permanece em fluxo assistido; use o texto e as imagens disponíveis na fila."
+    video_required = row["channel"] == "YouTube" or row.get("media_type") == "video"
+    if video_required:
+        candidate = Path(row.get("media_path") or "").expanduser()
+        if (
+            row.get("media_type") != "video"
+            or not candidate.is_file()
+            or candidate.suffix.lower() != ".mp4"
+            or candidate.stat().st_size <= 0
+        ):
+            return False, "O MP4 ainda não está pronto. A publicação foi mantida sem envio."
+
     if not claim_publication(publication_id, row["channel"]):
         return False, "A publicação não está mais disponível para envio."
     try:
         p = product(row["product_id"]) or {}
         photos = platform_images(p, row["channel"])
         video = row.get("media_path") if row.get("media_type") == "video" else None
-        has_video = bool(video) and Path(video).is_file()
+        has_video = bool(video) and Path(video).is_file() and Path(video).suffix.lower() == '.mp4' and Path(video).stat().st_size > 0
         if row["channel"] in (PAGE, "Facebook"):
             if has_video:
                 from modules.meta import publish_page_video

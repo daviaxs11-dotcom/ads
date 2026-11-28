@@ -1,7 +1,7 @@
 import streamlit as st
 from pathlib import Path
 
-from modules.db import init_db, products, product, add_publication, publications, update_publication_caption, save_platform_drafts
+from modules.db import init_db, products, product, publications, update_platform_draft_captions, save_platform_drafts
 from modules.images import split_images, platform_images, images_zip_bytes
 from modules.copywriter import generate_platform_captions, PLATFORMS, MODEL
 from modules.ui import sidebar
@@ -51,7 +51,7 @@ a, b = st.columns(2)
 include_price = a.checkbox('Incluir preço quando estiver cadastrado', True)
 hashtags = b.checkbox('Adicionar hashtags adequadas a cada plataforma', True)
 
-if st.button('✨ Gerar os 5 anúncios', type='primary', use_container_width=True):
+if st.button('✨ Gerar as 5 publicações', type='primary', use_container_width=True):
     try:
         with st.spinner('Gerando os cinco anúncios com Gemini ou, se indisponível, usando a descrição do Mercado Livre…'):
             generated = generate_platform_captions(p, include_price, hashtags)
@@ -114,14 +114,14 @@ if captions:
                 if not text.strip():
                     st.error('O texto não pode ficar vazio.')
                 else:
-                    rows = publications(limit=500)
-                    existing = next((row for row in rows
-                                     if row['product_id'] == p['id'] and row['channel'] == channel
-                                     and row['status'] == 'Rascunho'), None)
-                    if existing:
-                        update_publication_caption(existing['id'], text.strip())
+                    updated = update_platform_draft_captions(
+                        p["id"], channel, text.strip()
+                    )
+                    if updated:
+                        st.success(
+                            f"Legendas dos rascunhos de imagem e vídeo de {channel} atualizadas."
+                        )
                     else:
-                        add_publication(p['id'], channel, text.strip())
-                    st.success(f'Rascunho de {channel} atualizado.')
+                        st.warning("Não há rascunhos pendentes desse canal para atualizar.")
 else:
     st.info('Selecione um produto e clique em “Gerar os 5 anúncios”.')

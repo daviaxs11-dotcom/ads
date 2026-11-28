@@ -43,9 +43,23 @@ def init_db():
             next_attempt_at TEXT, locked_at TEXT, created_at TEXT, updated_at TEXT)''')
         # migração idempotente de bancos criados em versões anteriores
         cols = {r['name'] for r in c.execute('PRAGMA table_info(publications)')}
-        for col in ('claimed_at', 'media_path', 'media_type', 'approval_sent_at'):
+        for col in ('claimed_at', 'media_path', 'media_type', 'approval_sent_at', 'music_recommendation'):
             if col not in cols:
                 c.execute(f'ALTER TABLE publications ADD COLUMN {col} TEXT')
+        c.execute(
+            "UPDATE publications SET media_type='image' "
+            "WHERE media_type IS NULL AND channel IN ('Facebook','Instagram') "
+            "AND (media_path IS NULL OR lower(media_path) NOT LIKE '%.mp4')"
+        )
+        c.execute(
+            "UPDATE publications SET media_type='video' "
+            "WHERE media_type IS NULL AND channel='YouTube'"
+        )
+        c.execute(
+            "UPDATE publications SET media_type='video' "
+            "WHERE media_type IS NULL AND channel IN ('Facebook','Instagram') "
+            "AND lower(media_path) LIKE '%.mp4'"
+        )
         c.execute('CREATE INDEX IF NOT EXISTS idx_pub_status ON publications(status)')
         c.execute('CREATE INDEX IF NOT EXISTS idx_pub_product ON publications(product_id)')
     try:  # o banco pode guardar o token: só o usuário dono lê/escreve
@@ -70,15 +84,33 @@ def run(sql, args=()):
     return execute(sql, args)[0]
 
 
+def _request_catalog_sync():
+    try:
+        from modules.catalog_sync import request_catalog_sync
+        request_catalog_sync()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(
+            "Não foi possível solicitar a sincronização do catálogo"
+        )
+
+
 def save_product(d, pid=None):
     vals = (d['title'], d.get('ml_url', ''), d.get('price', ''), d.get('description', ''),
             d.get('category', ''), d.get('sizes', ''), d.get('color', ''), d.get('images', ''))
     if pid:
         run('UPDATE products SET title=?,ml_url=?,price=?,description=?,category=?,sizes=?,color=?,images=? WHERE id=?',
             vals + (pid,))
+        _request_catalog_sync()
         return pid
-    return run('INSERT INTO products(title,ml_url,price,description,category,sizes,color,images,created_at) '
-               'VALUES(?,?,?,?,?,?,?,?,?)', vals + (datetime.now().isoformat(timespec='seconds'),))
+
+    new_pid = run(
+        'INSERT INTO products(title,ml_url,price,description,category,sizes,color,images,created_at) '
+        'VALUES(?,?,?,?,?,?,?,?,?)',
+        vals + (datetime.now().isoformat(timespec='seconds'),)
+    )
+    _request_catalog_sync()
+    return new_pid
 
 
 def products(search='', limit=None):
@@ -100,14 +132,33 @@ def product(pid):
 
 
 def archive(pid):
-    run("UPDATE products SET status='Arquivado' WHERE id=?", (pid,))
+    _, changed = execute(
+        "UPDATE products SET status='Arquivado' WHERE id=? AND status!='Arquivado'",
+        (pid,)
+    )
+    if changed:
+        _request_catalog_sync()
 
 
-def add_publication(pid, ch, caption, when=None):
-    """Cria a publicação e devolve o id."""
-    return run('INSERT INTO publications(product_id,channel,caption,scheduled_at,status,created_at) VALUES(?,?,?,?,?,?)',
-               (pid, ch, caption, when, 'Agendado' if when else 'Rascunho',
-                datetime.now().isoformat(timespec='seconds')))
+def add_publication(
+    pid, ch, caption, when=None, *,
+    media_path=None, media_type=None, music_recommendation=None
+):
+    return run(
+        "INSERT INTO publications("
+        "product_id,channel,caption,scheduled_at,status,created_at,"
+        "media_path,media_type,music_recommendation"
+        ") VALUES(?,?,?,?,?,?,?,?,?)",
+        (
+            pid, ch, caption, when,
+            "Agendado" if when else "Rascunho",
+            datetime.now().isoformat(timespec="seconds"),
+            str(media_path) if media_path else None,
+            media_type,
+            music_recommendation,
+        ),
+    )
+
 
 
 def publications(limit=100):
@@ -116,28 +167,98 @@ def publications(limit=100):
 
 
 def save_platform_drafts(product_id, captions):
-    """Salva um conjunto de anúncios como rascunhos, atualizando rascunhos existentes sem duplicá-los."""
-    now = datetime.now().isoformat(timespec='seconds')
+    variants = (
+        ("Facebook", "image"),
+        ("Facebook", "video"),
+        ("Instagram", "image"),
+        ("Instagram", "video"),
+        ("YouTube", "video"),
+    )
+    now = datetime.now().isoformat(timespec="seconds")
     saved_ids = []
+
     with closing(conn()) as c, c:
-        for channel, caption in captions.items():
+        for channel, media_type in variants:
+            caption = captions.get(channel)
             if not isinstance(caption, str) or not caption.strip():
-                raise ValueError(f'O texto de {channel} está vazio.')
-            row = c.execute(
-                "SELECT id FROM publications WHERE product_id=? AND channel=? AND status='Rascunho' ORDER BY id DESC LIMIT 1",
+                raise ValueError(f"Texto de {channel} vazio.")
+
+            rows = c.execute(
+                "SELECT * FROM publications "
+                "WHERE product_id=? AND channel=? AND status<>'Reprovado' "
+                "ORDER BY id DESC",
                 (product_id, channel),
-            ).fetchone()
-            if row:
-                pub_id = row['id']
-                c.execute('UPDATE publications SET caption=?,error=NULL WHERE id=?', (caption.strip(), pub_id))
-            else:
-                cur = c.execute(
-                    'INSERT INTO publications(product_id,channel,caption,scheduled_at,status,created_at) VALUES(?,?,?,?,?,?)',
-                    (product_id, channel, caption.strip(), None, 'Rascunho', now),
-                )
-                pub_id = cur.lastrowid
-            saved_ids.append(pub_id)
+            ).fetchall()
+
+            candidate = next(
+                (r for r in rows if r["media_type"] == media_type),
+                None,
+            )
+
+            if candidate is None:
+                for row in rows:
+                    if row["media_type"] is not None:
+                        continue
+                    legacy_type = (
+                        "video"
+                        if channel == "YouTube"
+                        or (
+                            row["media_path"]
+                            and str(row["media_path"]).lower().endswith(".mp4")
+                        )
+                        else "image"
+                    )
+                    if legacy_type == media_type:
+                        candidate = row
+                        break
+
+            if candidate is not None:
+                pub_id = candidate["id"]
+
+                if candidate["media_type"] is None:
+                    c.execute(
+                        "UPDATE publications SET media_type=? WHERE id=?",
+                        (media_type, pub_id),
+                    )
+
+                if candidate["status"] == "Rascunho":
+                    c.execute(
+                        "UPDATE publications SET caption=?,media_type=?,"
+                        "media_path=CASE WHEN ?='image' THEN NULL ELSE media_path END,"
+                        "error=NULL WHERE id=?",
+                        (caption.strip(), media_type, media_type, pub_id),
+                    )
+
+                saved_ids.append(pub_id)
+                continue
+
+            cur = c.execute(
+                "INSERT INTO publications("
+                "product_id,channel,caption,scheduled_at,status,created_at,"
+                "media_path,media_type"
+                ") VALUES(?,?,?,?,?,?,NULL,?)",
+                (
+                    product_id, channel, caption.strip(), None,
+                    "Rascunho", now, media_type,
+                ),
+            )
+            saved_ids.append(cur.lastrowid)
+
     return saved_ids
+
+
+def update_platform_draft_captions(product_id, channel, caption):
+    if not isinstance(caption, str) or not caption.strip():
+        raise ValueError("O texto não pode ficar vazio.")
+
+    _, count = execute(
+        "UPDATE publications SET caption=?,error=NULL "
+        "WHERE product_id=? AND channel=? AND status='Rascunho' "
+        "AND media_type IN ('image','video')",
+        (caption.strip(), product_id, channel),
+    )
+    return count > 0
+
 
 
 def schedule_publication(pid, scheduled_at):
