@@ -102,7 +102,7 @@ def _public_image_url(image_path, product_id):
     target = folder / f'{digest}{ext}'
     if not target.exists():
         shutil.copy2(src, target)
-    return f'{base_url}/app/static/fashion_ads/{quote(target.name)}'
+    return f'{base_url}/static/fashion_ads/{quote(target.name)}'
 
 
 def publish_instagram(caption, image_paths, product_id=None):

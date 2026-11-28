@@ -72,5 +72,17 @@ start scheduler    "$PY" -u run_scheduler.py
 start streamlit "$PY" -m streamlit run app.py --server.port "$PORT" --server.headless true \
   --server.enableStaticServing true --browser.gatherUsageStats false
 
+# 4) servidor de imagens + Cloudflare Tunnel
+# PUBLIC_IMAGES=0 é usado pelo controlador para evitar chamadas duplicadas.
+if [ "${PUBLIC_IMAGES:-1}" = "1" ]; then
+  echo
+  echo "== Imagens públicas / Cloudflare Tunnel =="
+  "$ROOT/controle_portas.sh" iniciar-tunel || {
+    fail "Falha ao iniciar o servidor de imagens ou o Cloudflare Tunnel."
+    exit 1
+  }
+fi
+
+
 echo
 echo "Painel: http://localhost:$PORT   |   Estado: ./iniciar_fashion_ads.sh status   |   Parar: ./parar_fashion_ads.sh"
