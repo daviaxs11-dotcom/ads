@@ -1,0 +1,6 @@
+streamlit>=1.40,<2
+requests>=2.31,<3
+Pillow>=10,<13
+playwright>=1.48,<2
+google-generativeai>=0.8,<1
+python-dotenv>=1,<2

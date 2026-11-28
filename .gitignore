@@ -1,0 +1,127 @@
+# ==========================================
+# FASHION ADS MANAGER
+# Arquivos locais, privados e temporários
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+
+# Variáveis de ambiente e credenciais
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Streamlit
+.streamlit/secrets.toml
+.streamlit/secrets.toml.*
+!.streamlit/secrets.toml.example
+
+# Tokens e credenciais
+data/private/
+*token*.json
+*credentials*.json
+*secret*.json
+
+# Bancos de dados locais
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.sqlite-wal
+*.sqlite-shm
+
+# Dados locais e perfis de navegador
+data/firefox_ml_profile/
+data/debug_*
+waha_sessions/
+
+# Imagens e vídeos gerados
+data/images/*
+!data/images/.gitkeep
+
+data/videos/*
+!data/videos/.gitkeep
+
+# Mídia publicitária gerada
+static/fashion_ads/*
+!static/fashion_ads/.gitkeep
+
+# Logs
+*.log
+*.log.*
+logs/
+
+# Processos e arquivos de execução
+.runtime/
+*.pid
+*.pid.lock
+
+# Cache de ferramentas
+.cache/
+.wrangler/
+.streamlit/cache/
+
+# Backups
+backups/
+.backups/
+backup*/
+.backup*/
+*.bak
+*.bak.*
+*.backup
+*.backup.*
+*.old
+*.orig
+*.tmp
+*~
+
+# Arquivos de sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Node / Remotion
+node_modules/
+**/node_modules/
+coverage/
+.npm/
+.eslintcache
+
+# Repositório Git interno de dependências
+resources/free-remotion-templates/.git/
+
+# Arquivos de editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Wrangler e Cloudflare
+
+# Backups com sufixos variados
+*.bak*
+*.backup*
+
+resources/free-remotion-templates/dist/
+resources/free-remotion-templates/out/
+resources/free-remotion-templates/build/
+
+
+# Arquivos gerados pelo Remotion
+
+# Cópias de segurança adicionais
+*.save

@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111111">
+<meta name="description" content="KedaStore: produtos selecionados, ofertas e oportunidades para você.">
+<title>KedaStore | Sua loja de ofertas</title>
+<link rel="preconnect" href="https://http2.mlstatic.com">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Outfit:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root {
+  --yellow:#ffe600;
+  --black:#111111;
+  --ink:#202124;
+  --muted:#777b83;
+  --bg:#f5f6f8;
+  --white:#fff;
+  --line:#e9eaee;
+  --radius:20px;
+}
+* { box-sizing:border-box; }
+html { scroll-behavior:smooth; }
+body {
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:"DM Sans",Arial,sans-serif;
+}
+a { color:inherit; }
+.topbar {
+  background:var(--black);
+  color:#fff;
+  text-align:center;
+  padding:9px 14px;
+  font-size:12px;
+  font-weight:600;
+  letter-spacing:.3px;
+}
+.topbar strong { color:var(--yellow); }
+header {
+  background:#fff;
+  border-bottom:1px solid var(--line);
+  position:sticky;
+  top:0;
+  z-index:10;
+}
+.header-inner {
+  width:min(1200px,100%);
+  margin:auto;
+  padding:17px 24px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:20px;
+}
+.brand {
+  font-family:Outfit,sans-serif;
+  font-size:30px;
+  line-height:1;
+  font-weight:900;
+  letter-spacing:-1.8px;
+  text-decoration:none;
+  color:var(--black);
+  white-space:nowrap;
+}
+.brand span { color:#d8bd00; }
+.header-note {
+  font-size:13px;
+  color:var(--muted);
+  font-weight:600;
+}
+.hero-wrap {
+  background:var(--black);
+  padding:38px 20px 48px;
+  overflow:hidden;
+  position:relative;
+}
+.hero-wrap:before {
+  content:"";
+  position:absolute;
+  width:360px;
+  height:360px;
+  border-radius:50%;
+  background:var(--yellow);
+  opacity:.09;
+  right:-100px;
+  top:-180px;
+}
+.hero {
+  width:min(1150px,100%);
+  margin:auto;
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:28px;
+}
+.hero-copy { max-width:690px; }
+.eyebrow {
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  color:var(--yellow);
+  text-transform:uppercase;
+  letter-spacing:1.8px;
+  font-size:11px;
+  font-weight:800;
+  margin-bottom:15px;
+}
+.eyebrow:before {
+  content:"";
+  width:22px;
+  height:2px;
+  background:var(--yellow);
+}
+.hero h1 {
+  color:white;
+  font-family:Outfit,sans-serif;
+  font-size:clamp(34px,5.4vw,59px);
+  line-height:1.03;
+  letter-spacing:-2px;
+  margin:0;
+  font-weight:800;
+}
+.hero h1 span { color:var(--yellow); }
+.hero p {
+  color:#c5c5c5;
+  font-size:15px;
+  line-height:1.7;
+  margin:17px 0 0;
+  max-width:490px;
+}
+.hero-mark {
+  flex-shrink:0;
+  width:150px;
+  height:150px;
+  border-radius:38px;
+  background:var(--yellow);
+  display:grid;
+  place-items:center;
+  color:var(--black);
+  font-family:Outfit,sans-serif;
+  font-size:43px;
+  font-weight:900;
+  letter-spacing:-4px;
+  transform:rotate(5deg);
+  box-shadow:0 18px 45px #0005;
+}
+main {
+  width:min(1200px,100%);
+  margin:auto;
+  padding:35px 24px 60px;
+}
+.benefits {
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:12px;
+  margin-bottom:38px;
+}
+.benefit {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  background:white;
+  border:1px solid var(--line);
+  border-radius:15px;
+  padding:15px;
+}
+.benefit-icon {
+  width:39px;
+  height:39px;
+  border-radius:12px;
+  background:#fff8bd;
+  display:grid;
+  place-items:center;
+  font-size:19px;
+  flex-shrink:0;
+}
+.benefit strong { display:block; font-size:12px; }
+.benefit small {
+  display:block;
+  margin-top:3px;
+  color:var(--muted);
+  font-size:11px;
+}
+.section-heading {
+  display:flex;
+  justify-content:space-between;
+  align-items:end;
+  gap:15px;
+  margin-bottom:17px;
+}
+.section-heading h2 {
+  font-family:Outfit,sans-serif;
+  font-size:27px;
+  letter-spacing:-.7px;
+  margin:0;
+}
+.section-heading p {
+  color:var(--muted);
+  font-size:13px;
+  margin:5px 0 0;
+}
+.search-wrap {
+  position:relative;
+  margin:22px 0 15px;
+}
+.search-icon {
+  position:absolute;
+  left:17px;
+  top:50%;
+  transform:translateY(-50%);
+  font-size:19px;
+  color:#858994;
+  pointer-events:none;
+}
+.search {
+  display:block;
+  width:100%;
+  height:56px;
+  border:1px solid #e2e4e9;
+  border-radius:15px;
+  background:#fff;
+  padding:0 18px 0 49px;
+  font:500 14px "DM Sans",sans-serif;
+  outline:none;
+  box-shadow:0 3px 12px #15151505;
+  transition:.2s;
+}
+.search:focus {
+  border-color:#c9b300;
+  box-shadow:0 0 0 4px #ffe60030;
+}
+.filters {
+  display:flex;
+  gap:9px;
+  overflow-x:auto;
+  padding:2px 0 15px;
+  scrollbar-width:thin;
+}
+.filter {
+  border:1px solid #e2e4e9;
+  border-radius:30px;
+  background:#fff;
+  padding:9px 16px;
+  color:#565a62;
+  font:700 12px "DM Sans",sans-serif;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:.2s;
+}
+.filter:hover,.filter.active {
+  background:var(--black);
+  border-color:var(--black);
+  color:var(--yellow);
+}
+.results-line {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  margin:7px 0 17px;
+  color:var(--muted);
+  font-size:12px;
+}
+.grid {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:18px;
+}
+.card {
+  min-width:0;
+  background:#fff;
+  border:1px solid #eceef1;
+  border-radius:17px;
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+  transition:transform .22s,box-shadow .22s,border-color .22s;
+}
+.card:hover {
+  transform:translateY(-5px);
+  border-color:#dedede;
+  box-shadow:0 15px 32px #17171712;
+}
+.photo-area {
+  background:#fff;
+  position:relative;
+  padding:13px;
+}
+.photo {
+  display:block;
+  width:100%;
+  aspect-ratio:1/1;
+  object-fit:contain;
+  mix-blend-mode:multiply;
+  transition:transform .25s;
+}
+.card:hover .photo { transform:scale(1.035); }
+.no-photo {
+  aspect-ratio:1/1;
+  display:grid;
+  place-items:center;
+  background:#f0f1f3;
+  color:#92959c;
+  font-size:12px;
+  border-radius:10px;
+}
+.product-tag {
+  position:absolute;
+  top:12px;
+  left:12px;
+  background:#fff5a6;
+  color:#655800;
+  border-radius:20px;
+  padding:6px 9px;
+  font-size:9px;
+  font-weight:800;
+  text-transform:uppercase;
+  max-width:calc(100% - 24px);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.info {
+  padding:13px 14px 15px;
+  display:flex;
+  flex-direction:column;
+  flex:1;
+  gap:10px;
+  border-top:1px solid #f0f0f0;
+}
+.name {
+  font-size:13px;
+  line-height:1.5;
+  font-weight:650;
+  min-height:39px;
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+}
+.price {
+  font-family:Outfit,sans-serif;
+  font-size:22px;
+  line-height:1.1;
+  letter-spacing:-.5px;
+  font-weight:800;
+  margin-top:auto;
+  color:#171717;
+}
+.buy {
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  gap:8px;
+  width:100%;
+  min-height:43px;
+  background:var(--yellow);
+  color:#171717;
+  border-radius:10px;
+  text-decoration:none;
+  font-size:11px;
+  font-weight:900;
+  letter-spacing:.25px;
+  transition:background .2s,transform .2s;
+}
+.buy:hover { background:#f1d900; transform:translateY(-1px); }
+.buy:focus-visible,.filter:focus-visible,.search:focus-visible {
+  outline:3px solid #8d7c00;
+  outline-offset:3px;
+}
+.empty {
+  grid-column:1/-1;
+  background:white;
+  border:1px dashed #d8dbe1;
+  border-radius:16px;
+  padding:45px 15px;
+  text-align:center;
+  color:var(--muted);
+}
+.loading {
+  grid-column:1/-1;
+  padding:35px;
+  text-align:center;
+  color:var(--muted);
+}
+.bottom-cta {
+  margin-top:48px;
+  border-radius:20px;
+  background:var(--yellow);
+  padding:27px 30px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:20px;
+}
+.bottom-cta strong {
+  font-family:Outfit,sans-serif;
+  font-size:22px;
+  letter-spacing:-.5px;
+}
+.bottom-cta p { margin:5px 0 0; font-size:13px; color:#494300; }
+.bottom-cta a {
+  background:var(--black);
+  color:white;
+  text-decoration:none;
+  border-radius:10px;
+  padding:13px 18px;
+  font-size:12px;
+  font-weight:800;
+  white-space:nowrap;
+}
+footer {
+  background:var(--black);
+  color:#aaa;
+  padding:30px 20px;
+  text-align:center;
+  font-size:11px;
+  line-height:1.8;
+}
+.footer-brand {
+  font-family:Outfit,sans-serif;
+  color:white;
+  font-size:22px;
+  font-weight:900;
+  margin-bottom:7px;
+}
+.footer-brand span { color:var(--yellow); }
+@media(max-width:950px) {
+  .grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media(max-width:650px) {
+  .header-inner { padding:15px 17px; }
+  .brand { font-size:27px; }
+  .header-note { font-size:11px; }
+  .hero-wrap { padding:34px 20px 39px; }
+  .hero-mark { width:90px;height:90px;border-radius:25px;font-size:29px; }
+  .hero h1 { font-size:39px; }
+  .hero p { font-size:13px; }
+  main { padding:25px 14px 42px; }
+  .benefits { gap:7px; margin-bottom:30px; }
+  .benefit { padding:10px 7px; gap:6px; flex-direction:column; align-items:flex-start; }
+  .benefit-icon { width:30px;height:30px;font-size:15px; }
+  .benefit strong { font-size:10px; }
+  .benefit small { font-size:9px; line-height:1.3; }
+  .section-heading h2 { font-size:24px; }
+  .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; }
+  .photo-area { padding:7px; }
+  .info { padding:10px; gap:9px; }
+  .name { font-size:11px; min-height:48px; }
+  .price { font-size:19px; }
+  .buy { font-size:9px; min-height:40px; padding:8px 4px; }
+  .product-tag { font-size:8px; top:8px;left:8px; }
+  .bottom-cta { padding:21px 17px; align-items:flex-start; flex-direction:column; }
+  .bottom-cta strong { font-size:20px; }
+}
+@media(max-width:360px) {
+  .hero-mark { display:none; }
+  .header-note { display:none; }
+  .grid { gap:8px; }
+  .name { font-size:10px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  *,*:before,*:after { scroll-behavior:auto!important; transition:none!important; }
+}
+</style>
+</head>
+<body>
+<div class="topbar">BEM-VINDO À <strong>KEDASTORE</strong> · SELEÇÃO DE PRODUTOS PARA VOCÊ</div>
+
+<header>
+  <div class="header-inner">
+    <a class="brand" href="#" aria-label="KedaStore início">Keda<span>Store</span>.</a>
+    <div class="header-note">Ofertas e achadinhos selecionados</div>
+  </div>
+</header>
+
+<section class="hero-wrap">
+  <div class="hero">
+    <div class="hero-copy">
+      <div class="eyebrow">Sua próxima descoberta começa aqui</div>
+      <h1>Boas escolhas.<br><span>Compras inteligentes.</span></h1>
+      <p>Explore nossa seleção de produtos e encontre o que combina com você. Compre com praticidade diretamente pelo Mercado Livre.</p>
+    </div>
+    <div class="hero-mark" aria-hidden="true">KS</div>
+  </div>
+</section>
+
+<main>
+  <section class="benefits" aria-label="Informações da loja">
+    <div class="benefit">
+      <div class="benefit-icon">✦</div>
+      <div><strong>Seleção especial</strong><small>Produtos escolhidos</small></div>
+    </div>
+    <div class="benefit">
+      <div class="benefit-icon">↗</div>
+      <div><strong>Compra prática</strong><small>Direto no Mercado Livre</small></div>
+    </div>
+    <div class="benefit">
+      <div class="benefit-icon">♡</div>
+      <div><strong>Encontre novidades</strong><small>Descubra seus favoritos</small></div>
+    </div>
+  </section>
+
+  <section id="catalogo">
+    <div class="section-heading">
+      <div>
+        <h2>Explore os produtos</h2>
+        <p>Encontre seu próximo achadinho.</p>
+      </div>
+    </div>
+
+    <div class="search-wrap">
+      <span class="search-icon" aria-hidden="true">⌕</span>
+      <input id="search" class="search" type="search" placeholder="O que você está procurando?" autocomplete="off" aria-label="Buscar produto">
+    </div>
+
+    <nav id="filters" class="filters" aria-label="Filtrar por categoria"></nav>
+    <div class="results-line">
+      <span id="count" aria-live="polite">Carregando produtos...</span>
+      <span>Seleção KedaStore</span>
+    </div>
+    <section id="products" class="grid" aria-label="Produtos da KedaStore">
+      <div class="loading">Preparando sua vitrine...</div>
+    </section>
+  </section>
+
+  <section class="bottom-cta">
+    <div>
+      <strong>Seu próximo achadinho está aqui.</strong>
+      <p>Explore os produtos e encontre algo especial.</p>
+    </div>
+    <a href="#catalogo">VER PRODUTOS ↓</a>
+  </section>
+</main>
+
+<footer>
+  <div class="footer-brand">Keda<span>Store</span>.</div>
+  Produtos selecionados para você.<br>
+  Ao clicar em comprar, você será direcionado ao Mercado Livre.<br>
+  © <span id="year"></span> KedaStore. Todos os direitos reservados.
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+"""Publicação no Facebook Pages e Instagram Professional via Meta Graph API."""
+import hashlib
+import mimetypes
+import shutil
+from pathlib import Path
+from urllib.parse import quote
+
+import requests
+import time
+
+from modules.db import setting, secret
+from modules.db import BASE
+
+TIMEOUT = 90
+
+
+def _token():
+    return secret('META_PAGE_TOKEN') or setting('meta_page_token')
+
+
+def _version():
+    return (setting('meta_graph_version', 'v27.0') or 'v27.0').strip('/')
+
+
+def _check(response):
+    try:
+        data = response.json()
+    except ValueError:
+        raise RuntimeError(f'Resposta inválida da Meta (HTTP {response.status_code}).')
+    if not response.ok or 'error' in data:
+        err = data.get('error', {})
+        raise RuntimeError(err.get('message') or str(data))
+    return data
+
+
+
+def _wait_for_media(creation_id, token, max_wait=180):
+    """Aguarda a Meta concluir o processamento do contêiner."""
+    url = f'https://graph.facebook.com/{_version()}/{creation_id}'
+    deadline = time.monotonic() + max_wait
+
+    while time.monotonic() < deadline:
+        data = _check(requests.get(
+            url,
+            params={
+                'fields': 'status_code,status',
+                'access_token': token,
+            },
+            timeout=TIMEOUT,
+        ))
+
+        status = data.get('status_code')
+
+        if status == 'FINISHED':
+            return data
+
+        if status in ('ERROR', 'EXPIRED'):
+            raise RuntimeError(
+                f'A Meta não conseguiu processar a mídia: '
+                f'{status} - {data.get("status", "sem detalhes")}'
+            )
+
+        if not status:
+            raise RuntimeError(
+                f'A Meta não retornou status de processamento da mídia: {data}'
+            )
+
+        time.sleep(3)
+
+    raise RuntimeError(
+        f'Tempo esgotado aguardando o processamento da mídia {creation_id}.'
+    )
+
+def test_connection():
+    token = _token()
+    page_id = setting('meta_page_id')
+    if not token or not page_id:
+        raise RuntimeError('Informe o token de Página e o ID da Página.')
+    url = f'https://graph.facebook.com/{_version()}/{page_id}'
+    data = _check(requests.get(url, params={'fields': 'id,name', 'access_token': token}, timeout=TIMEOUT))
+    return data
+
+
+def publish_page(caption, image_paths):
+    # Mantém a implementação existente, com upload multipart local.
+    from modules.facebook import publish_page as _publish
+    return _publish(caption, image_paths)
+
+
+def _public_image_url(image_path, product_id):
+    """Copia a foto para static e devolve URL pública HTTPS para a Meta buscar."""
+    base_url = (setting('meta_public_base_url') or '').strip().rstrip('/')
+    if not base_url.startswith('https://'):
+        raise RuntimeError('Instagram exige URL pública HTTPS para buscar as fotos. Configure a URL pública HTTPS do Vitrine Ads Manager em Configurações > Meta.')
+    src = Path(image_path)
+    if not src.is_file():
+        raise RuntimeError(f'Imagem não encontrada: {src.name}')
+    ext = src.suffix.lower() or '.jpg'
+    digest = hashlib.sha256(f'{product_id}:{src.resolve()}:{src.stat().st_mtime_ns}'.encode()).hexdigest()[:20]
+    folder = BASE / 'static' / 'fashion_ads'
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f'{digest}{ext}'
+    if not target.exists():
+        shutil.copy2(src, target)
+    return f'{base_url}/app/static/fashion_ads/{quote(target.name)}'
+
+
+def publish_instagram(caption, image_paths, product_id=None):
+    token = _token()
+    ig_id = setting('meta_ig_user_id')
+    if not token or not ig_id:
+        raise RuntimeError('Configure o token Meta e o ID da conta profissional do Instagram.')
+    images = [Path(x) for x in image_paths if x and Path(x).is_file()][:10]
+    if not images:
+        raise RuntimeError('O Instagram exige pelo menos uma imagem para esta publicação.')
+    urls = [_public_image_url(x, product_id or 0) for x in images]
+    base = f'https://graph.facebook.com/{_version()}/{ig_id}'
+    if len(urls) == 1:
+        container = _check(requests.post(base + '/media', data={
+            'image_url': urls[0], 'caption': caption, 'access_token': token,
+        }, timeout=TIMEOUT))
+    else:
+        children = []
+        for url in urls:
+            child = _check(requests.post(base + '/media', data={
+                'image_url': url, 'is_carousel_item': 'true', 'access_token': token,
+            }, timeout=TIMEOUT))
+            _wait_for_media(child['id'], token)
+            children.append(child['id'])
+        container = _check(requests.post(base + '/media', data={
+            'media_type': 'CAROUSEL', 'children': ','.join(children),
+            'caption': caption, 'access_token': token,
+        }, timeout=TIMEOUT))
+    creation_id = container.get('id')
+    if not creation_id:
+        raise RuntimeError('A Meta não retornou o ID do conteúdo preparado para o Instagram.')
+
+    _wait_for_media(creation_id, token)
+
+    published = _check(requests.post(base + '/media_publish', data={
+        'creation_id': creation_id, 'access_token': token,
+    }, timeout=TIMEOUT))
+    return published.get('id')
