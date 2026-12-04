@@ -10,6 +10,11 @@ import time
 from modules.db import setting, secret
 from modules.integrations import get_integration
 from modules.db import BASE
+from modules import meta_account
+import os
+import threading
+
+_copy_lock = threading.Lock()
 
 TIMEOUT = 90
 
@@ -19,19 +24,31 @@ def _config():
 
 
 def _token():
+    acct = meta_account.current()
+    if acct is not None:  # conta definida pela thread: nunca cai nas credenciais da Meta 1
+        return (acct.get("meta_access_token") or "").strip()
     cfg = _config()
     return (cfg.get("meta_access_token") or secret('META_PAGE_TOKEN') or setting('meta_page_token') or '').strip()
 
 
 def _page_id():
+    acct = meta_account.current()
+    if acct is not None:
+        return (acct.get("meta_page_id") or "").strip()
     return (_config().get("meta_page_id") or setting('meta_page_id') or '').strip()
 
 
 def _instagram_id():
+    acct = meta_account.current()
+    if acct is not None:
+        return (acct.get("instagram_user_id") or "").strip()
     return (_config().get("instagram_user_id") or setting('meta_ig_user_id') or '').strip()
 
 
 def _version():
+    acct = meta_account.current()
+    if acct is not None:
+        return (acct.get("graph_version") or "v27.0").strip("/")
     cfg = _config()
     return (cfg.get("graph_version") or setting('meta_graph_version', 'v27.0') or 'v27.0').strip('/')
 
@@ -46,6 +63,18 @@ def _check(response):
         raise RuntimeError(err.get('message') or str(data))
     return data
 
+
+
+RATE_LIMIT_MARKERS = (
+    'limitamos a frequência', 'limit how often', 'temporarily blocked',
+    'temporariamente bloqueado', '(#368)', 'code 368',
+)
+
+
+def is_rate_limit_error(exc):
+    """True quando a Meta bloqueou temporariamente os posts por frequência (proteção antispam)."""
+    text = str(exc).lower()
+    return any(marker in text for marker in RATE_LIMIT_MARKERS)
 
 
 def _wait_for_media(creation_id, token, max_wait=180):
@@ -101,6 +130,25 @@ def publish_page(caption, image_paths):
     return _publish(caption, image_paths)
 
 
+def _check_public_url(url):
+    """Confere se a URL pública responde antes de pedir à Meta que a busque.
+
+    O túnel trycloudflare muda a cada reinício; com a URL velha a Meta só devolve um erro
+    genérico de download de mídia. Aqui o erro já aponta o que reiniciar.
+    """
+    hint = ('Rode ./controle_portas.sh iniciar-tunel (ou reiniciar) para subir o servidor de imagens '
+            'e atualizar a URL pública em Configurações > Meta.')
+    try:
+        response = requests.head(url, timeout=15, allow_redirects=True)
+        if response.status_code == 405:  # servidor sem suporte a HEAD
+            response = requests.get(url, timeout=15, stream=True)
+            response.close()
+    except requests.RequestException as exc:
+        raise RuntimeError(f'A URL pública da mídia não responde ({exc.__class__.__name__}). {hint}') from exc
+    if response.status_code != 200:
+        raise RuntimeError(f'A URL pública da mídia retornou HTTP {response.status_code}. {hint}')
+
+
 def _public_image_url(image_path, product_id):
     """Copia a mídia para static e devolve URL pública HTTPS para a Meta buscar."""
     base_url = (setting('meta_public_base_url') or '').strip().rstrip('/')
@@ -114,9 +162,14 @@ def _public_image_url(image_path, product_id):
     folder = BASE / 'static' / 'fashion_ads'
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f'{digest}{ext}'
-    if not target.exists():
-        shutil.copy2(src, target)
-    return f'{base_url}/static/fashion_ads/{quote(target.name)}'
+    with _copy_lock:
+        if not target.exists():
+            tmp = target.with_name(target.name + '.part')
+            shutil.copy2(src, tmp)
+            os.replace(tmp, target)  # a Meta nunca vê arquivo pela metade
+    url = f'{base_url}/static/fashion_ads/{quote(target.name)}'
+    _check_public_url(url)
+    return url
 
 
 def publish_instagram(caption, image_paths, product_id=None):

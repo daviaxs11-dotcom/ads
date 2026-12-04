@@ -50,7 +50,8 @@ HELP = (
     '*AGENDAR AGORA*: sem horário\n\n'
     '✅ *APROVAR TUDO* · *APROVAR TUDO MENOS 41 45* · *APROVAR 41-45* · *APROVAR 41 42*\n'
     '❌ *REPROVAR 44* · *REPROVAR TUDO*\n'
-    '🚀 *PUBLICAR 41*: aprova e publica na hora um anúncio\n\n'
+    '🚀 *PUBLICAR 41*: aprova e publica na hora um anúncio\n'
+    '🩺 *STATUS APIS*: situação de todas as APIs e serviços (WhatsApp, Meta, YouTube, IA, túnel)\n\n'
     '"TUDO" vale para o último lote processado.'
 )
 
@@ -313,6 +314,35 @@ def _show_queue(chat_id, send):
                      f'{c.get(FAILED, 0)} falhas')
     lines.append('\n' + config_text())
     _say(send, chat_id, '\n'.join(lines))
+
+
+API_STATUS_COMMANDS = {
+    'APIS', 'API', 'STATUS APIS', 'STATUS API', 'STATUS DAS APIS', 'STATUS GERAL',
+    'SAUDE', 'SAUDE DAS APIS', 'STATUS SISTEMA', 'STATUS DO SISTEMA',
+}
+
+
+def handle_api_status(chat_id, body, send):
+    """STATUS APIS: consulta WAHA, Meta (Facebook/Instagram), YouTube, IA, túnel e serviços."""
+    if _norm(body) not in API_STATUS_COMMANDS:
+        return False
+    _say(send, chat_id, '🔎 Consultando as APIs, um instante...')
+    try:
+        from modules import api_status
+        message = api_status.report(webhook_alive=True)
+    except Exception as exc:
+        logger.exception('Falha ao montar o status das APIs')
+        _say(send, chat_id, f'⚠️ Não consegui montar o status das APIs: {str(exc)[:200]}')
+        return True
+    while len(message) > 3500:
+        cut = message.rfind('\n', 0, 3500)
+        if cut < 1:
+            cut = 3500
+        _say(send, chat_id, message[:cut])
+        message = message[cut:].lstrip('\n')
+    if message:
+        _say(send, chat_id, message)
+    return True
 
 
 def handle_status(chat_id, body, send):

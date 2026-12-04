@@ -744,6 +744,9 @@ def _process_message(event):
     if batch.handle_coupon_batch_reply(chat_id, body, _send):
         return
 
+    if batch.handle_api_status(chat_id, body, _send):
+        return
+
     if batch.handle_status(chat_id, body, _send):
         return
 

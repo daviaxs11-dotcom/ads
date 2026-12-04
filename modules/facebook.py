@@ -23,10 +23,17 @@ def token_source():
 
 
 def publish_page(caption, image_paths):
-    cfg = _meta_config()
-    token = (cfg.get('meta_access_token') or secret('META_PAGE_TOKEN') or setting('meta_page_token') or '').strip()
-    page_id = (cfg.get('meta_page_id') or setting('meta_page_id') or '').strip()
-    version = (cfg.get('graph_version') or setting('meta_graph_version', 'v27.0') or 'v27.0').strip('/')
+    from modules import meta_account
+    acct = meta_account.current()
+    if acct is not None:  # Página escolhida pela thread (publicação em vários destinos)
+        token = (acct.get('meta_access_token') or '').strip()
+        page_id = (acct.get('meta_page_id') or '').strip()
+        version = (acct.get('graph_version') or 'v27.0').strip('/')
+    else:
+        cfg = _meta_config()
+        token = (cfg.get('meta_access_token') or secret('META_PAGE_TOKEN') or setting('meta_page_token') or '').strip()
+        page_id = (cfg.get('meta_page_id') or setting('meta_page_id') or '').strip()
+        version = (cfg.get('graph_version') or setting('meta_graph_version', 'v27.0') or 'v27.0').strip('/')
     if not token or not page_id:
         raise RuntimeError('Configure o token de Página e o ID da Página em Configurações > Meta.')
     images = [Path(x) for x in (image_paths or []) if x and Path(x).is_file()]

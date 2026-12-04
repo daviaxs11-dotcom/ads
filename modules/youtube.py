@@ -1,6 +1,8 @@
 """Autorização OAuth e publicação de vídeos no YouTube."""
 
+import contextlib
 import os
+import threading
 from pathlib import Path
 
 from modules.db import BASE, secret, setting
@@ -38,39 +40,95 @@ def _client_config():
     }
 
 
-def _save_credentials(credentials):
-    TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+_slot_local = threading.local()
 
+
+@contextlib.contextmanager
+def use_slot(slot):
+    """Publica com o canal YouTube do slot indicado (por thread)."""
+    previous = getattr(_slot_local, "slot", None)
+    _slot_local.slot = int(slot) if slot else None
     try:
-        os.chmod(TOKEN_PATH.parent, 0o700)
+        yield
+    finally:
+        _slot_local.slot = previous
+
+
+def _slot1_token_path():
+    """Token do canal YouTube 1 gravado pela tela de integrações."""
+    try:
+        from modules.integrations import youtube_token_path
+        return youtube_token_path(1)
+    except Exception:
+        return None
+
+
+def _token_path():
+    """Token mais recente entre o legado e o da integração 1.
+
+    A tela de integrações e o fluxo antigo gravavam em arquivos diferentes; reconectar por um
+    deles deixava a publicação usando o token velho. Vale o arquivo alterado por último.
+    """
+    slot = getattr(_slot_local, "slot", None)
+    if slot and slot != 1:
+        from modules.integrations import youtube_token_path
+        return youtube_token_path(slot)
+    candidates = [p for p in (TOKEN_PATH, _slot1_token_path()) if p is not None and p.is_file()]
+    if not candidates:
+        return TOKEN_PATH
+    return max(candidates, key=lambda p: p.stat().st_mtime)
+
+
+def _write_token(path, credentials):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        pass
+    path.write_text(credentials.to_json(), encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
     except OSError:
         pass
 
-    TOKEN_PATH.write_text(credentials.to_json(), encoding="utf-8")
 
-    try:
-        os.chmod(TOKEN_PATH, 0o600)
-    except OSError:
-        pass
+def _save_credentials(credentials, path=None):
+    """Grava no arquivo em uso e mantém o outro em sincronia."""
+    target = path or _token_path()
+    _write_token(target, credentials)
+    slot1 = _slot1_token_path()
+    if target not in (TOKEN_PATH, slot1):
+        return  # canal de outro slot: nunca copia o token para os arquivos do canal 1
+    other = slot1 if target == TOKEN_PATH else TOKEN_PATH
+    if other is not None and other != target and other.is_file():
+        _write_token(other, credentials)
 
 
 def _credentials():
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
-    if not TOKEN_PATH.is_file():
+    path = _token_path()
+    if not path.is_file():
         raise RuntimeError(
             "Canal YouTube ainda não conectado. Use Conectar YouTube em Configurações."
         )
 
     credentials = Credentials.from_authorized_user_file(
-        str(TOKEN_PATH),
+        str(path),
         SCOPES,
     )
 
     if credentials.expired and credentials.refresh_token:
-        credentials.refresh(Request())
-        _save_credentials(credentials)
+        try:
+            credentials.refresh(Request())
+        except Exception as exc:
+            raise RuntimeError(
+                "Autorização YouTube expirada ou revogada. Conecte novamente em Configurações "
+                "(se o app OAuth do Google está em modo Testing, o token vale só 7 dias). "
+                f"Detalhe: {exc}"
+            ) from exc
+        _save_credentials(credentials, path)
 
     if not credentials.valid:
         raise RuntimeError(
@@ -98,7 +156,10 @@ def connect_youtube():
         prompt="consent",
     )
 
-    _save_credentials(credentials)
+    _write_token(TOKEN_PATH, credentials)
+    slot1 = _slot1_token_path()
+    if slot1 is not None:
+        _write_token(slot1, credentials)
 
     service = build(
         "youtube",
