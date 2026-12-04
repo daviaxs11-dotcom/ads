@@ -1,0 +1,75 @@
+FASHION ADS MANAGER — ATUALIZAÇÃO DA INTEGRAÇÃO DE CUPONS
+==========================================================
+
+PACOTE DE ATUALIZAÇÃO para mesclar no projeto existente. Não substitui o
+projeto completo e depende dos demais módulos já presentes no Fashion Ads
+Manager.
+
+CORREÇÃO DESTA VERSÃO
+---------------------
+Foi incluído o import de unicodedata em modules/whatsapp_intake.py. Sem ele,
+o comando CADASTRAR CUPOM falhava ao normalizar os nomes dos campos.
+
+ARQUIVOS
+--------
+- modules/db.py
+- modules/coupon_ads.py
+- modules/whatsapp_intake.py
+- modules/video_generator.py
+- modules/remotion_video.py
+- modules/copywriter.py
+- modules/__init__.py
+- pages/8_Anuncios_com_cupom.py
+- requirements.txt
+
+INSTALAÇÃO
+----------
+1. Faça backup do banco data/fashion_ads.db e dos arquivos que serão
+   substituídos.
+2. Pare o Fashion Ads Manager.
+3. Extraia o conteúdo deste ZIP na raiz do projeto, mantendo as pastas
+   modules/ e pages/, e mescle/substitua os arquivos correspondentes.
+4. Não apague nem substitua o banco de dados.
+5. Inicie o aplicativo. A migração é chamada por init_db().
+
+CADASTRO PELO WHATSAPP
+----------------------
+Envie no chat pessoal conectado:
+
+CADASTRAR CUPOM
+ID: 13774391
+Desconto: 10%
+Link: https://site-da-oferta.example/resgatar/13774391
+Validade: 15/12/2026
+Compra mínima: R$ 100,00
+Condições: Não cumulativo
+Código: KEDA10
+
+A linha Código é opcional. Sem código digitável, informe ID numérico e Link.
+O ID externo é armazenado separadamente e não é tratado como código.
+
+Formatos de benefício aceitos:
+- Desconto: 10%
+- Desconto: R$ 15,00
+- Benefício: Frete grátis
+
+VALIDAÇÃO EXECUTADA NESTA VERSÃO
+--------------------------------
+- py_compile nos módulos Python incluídos.
+- Parser de WhatsApp com ID/link, benefício percentual e benefício textual.
+- Handler de cadastro de WhatsApp com envio de confirmação simulado.
+- Migração de banco antigo preservando ID do cupom e publications.coupon_id.
+- Reexecução da migração e bloqueio de ID externo duplicado.
+- Legendas de fallback para Facebook, Instagram e YouTube sem apresentar
+  o ID externo como código digitável.
+- Prévia estática FFmpeg em 1080x1920 para cupom com código e por link.
+
+LIMITAÇÕES
+----------
+Não foi feita publicação real em plataformas nem renderização de um MP4
+completo. O pacote não inclui a biblioteca externa Remotion (resources/...),
+portanto o fluxo Remotion recebe a instrução promocional no texto, mas seus
+componentes visuais internos não foram modificados.
+
+O ZIP não contém banco de dados, .env, tokens, senhas, sessões ou arquivos
+privados. É necessário manter os demais módulos existentes no projeto.

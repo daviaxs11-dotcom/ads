@@ -1,0 +1,49 @@
+ATUALIZACAO — LOTE DE ANUNCIOS COM CUPOM PELO WHATSAPP
+
+Este pacote implementa o lote de anúncios com cupom diretamente na conversa do WhatsApp. A página Streamlit não é necessária para selecionar produtos nem iniciar o lote.
+
+FLUXO
+1. Depois de concluir o cadastro de um cupom, o WhatsApp pergunta automaticamente: “Deseja adicionar produtos para criar um lote de anúncios com este cupom? SIM ou NÃO”.
+2. SIM: o WhatsApp passa a receber links do Mercado Livre para aquele cupom.
+3. Envie os links juntos ou aos poucos. Eles ficam numa fila separada da fila comum.
+4. “FILA CUPOM” mostra os produtos aguardando.
+5. “INICIAR LOTE COM CUPOM” processa somente os produtos vinculados ao lote de cupom ativo.
+6. Para cada produto, o sistema importa/reaproveita o cadastro, gera textos por canal, associa o cupom, gera o vídeo e libera as publicações válidas para o agendador.
+7. NÃO: encerra a oferta do lote; o cupom continua cadastrado.
+
+COMANDOS
+- SIM / NÃO: responder à pergunta após o cadastro do cupom.
+- FILA CUPOM: consultar os produtos na fila do cupom.
+- INICIAR LOTE COM CUPOM: processar o lote.
+- CANCELAR LOTE CUPOM: cancelar os produtos ainda na fila.
+
+REGRAS
+- Sem código digitável: não pede link de resgate separado; o link de cada anúncio/produto é o próprio link de resgate.
+- Com código: o código é incluído na descrição; o ID externo continua sendo apenas identificador.
+- Os anúncios com cupom deste fluxo usam Facebook, Instagram e YouTube, conforme os canais habilitados na configuração do lote.
+- A fila com cupom fica separada da fila comum de produtos.
+- Publicações só são liberadas quando produto, cupom e vídeo passam pelas validações. A publicação segue a configuração de agendamento do lote.
+
+ARQUIVOS
+- modules/db.py
+- modules/whatsapp_intake.py
+- modules/whatsapp_batch.py
+- modules/coupon_ads.py
+
+APLICAÇÃO
+1. Faça backup dos quatro arquivos atuais.
+2. Extraia este ZIP na raiz do projeto, mantendo a pasta modules/.
+3. Execute:
+   python -m py_compile modules/db.py modules/whatsapp_intake.py modules/whatsapp_batch.py modules/coupon_ads.py
+4. Reinicie o processo run_whatsapp_webhook.py para carregar as alterações.
+
+VALIDAÇÕES REALIZADAS
+- Compilação dos quatro módulos.
+- Inicialização de banco SQLite isolado e migração da coluna coupon_id na fila do WhatsApp.
+- Pergunta automática após salvar cupom e tratamento de SIM/NÃO.
+- Associação de links recebidos ao cupom correto, sem misturar com a fila comum.
+- Geração simulada de anúncios para Facebook, Instagram e YouTube.
+- Verificação de que, sem código, cada anúncio usa o próprio link do produto como link de resgate.
+- Verificação de que os anúncios só são liberados após o vídeo passar pela validação.
+
+Observação: a geração real de MP4 e publicação nas plataformas não foi executada neste ambiente isolado; foram simuladas as operações externas para validar a integração e as regras do fluxo.

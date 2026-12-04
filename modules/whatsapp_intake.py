@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 import re
 import threading
+import unicodedata
 from datetime import datetime
 from contextlib import closing
 from urllib.parse import urlparse
@@ -14,8 +15,7 @@ import requests
 
 from modules.db import (
     BASE, conn, execute, init_db, product, save_platform_drafts,
-    save_product, secret, setting, approve_publication,
-    reject_publication, publication_for_approval,
+    save_product, save_coupon, secret, setting,
 )
 from modules.images import IMG_DIR, join_images, split_images
 from modules.mercadolivre import fetch_product
@@ -366,6 +366,349 @@ def _handle_campaign_reply(chat_id, data, body, image_paths):
     _clear_pending(chat_id)
 
 
+
+_MONEY = r'R\$\s*([\d.]+(?:,\d{1,2})?)'
+
+
+def _fmt_money_br(raw):
+    """'1.000,50' -> 'R$ 1.000,50'; inteiros ficam sem centavos ('900' -> 'R$ 900')."""
+    return f'R$ {raw.strip().rstrip(".,")}'
+
+
+def _coupon_free_text(body):
+    """Extrai campos de um texto corrido de regulamento de cupom (ex.: texto do Mercado Livre).
+
+    Devolve só o que encontrou, no mesmo formato dos campos explícitos ("5%", "R$ 20",
+    "02/12/2026"), para passar pelas mesmas validações do cadastro estruturado.
+    """
+    text = re.sub(r'\s+', ' ', body or '').strip()
+    out = {}
+
+    m = re.search(r'\bID\s*[:#]?\s*(\d{4,})\b', text, re.I)
+    if m:
+        out['external_id'] = m.group(1)
+
+    m = re.search(r'\bde\s+(\d{2}/\d{2}/\d{4})\s+(?:a|at[eé])\s+(\d{2}/\d{2}/\d{4})', text, re.I)
+    if m:
+        out['valid_from'], out['valid_until'] = m.group(1), m.group(2)
+    else:
+        m = re.search(r'\bat[eé]\s+(?:o\s+dia\s+)?(\d{2}/\d{2}/\d{4})', text, re.I)
+        if m:
+            out['valid_until'] = m.group(1)
+
+    m = (re.search(r'(\d+(?:[.,]\d+)?)\s*%\s*de\s*desconto', text, re.I)
+         or re.search(r'desconto\s+de\s+(\d+(?:[.,]\d+)?)\s*%', text, re.I))
+    if m:
+        out['discount'] = f'{m.group(1)}%'
+    else:
+        m = re.search(_MONEY + r'\s*(?:de\s+desconto|OFF)\b', text, re.I)
+        if m:
+            out['discount'] = _fmt_money_br(m.group(1))
+        elif re.search(r'frete\s+gr[aá]tis', text, re.I):
+            out['discount'] = 'Frete grátis'
+
+    m = re.search(r'(?:compras?\s+m[ií]nimas?|valor\s+m[ií]nimo|igual\s+ou\s+superior\s+a|a\s+partir\s+de).{0,100}?' + _MONEY,
+                  text, re.I)
+    if m:
+        out['min_purchase'] = _fmt_money_br(m.group(1))
+
+    notes = []
+    if re.search(r'produtos?\s+selecionados?', text, re.I):
+        notes.append('Válido para produtos selecionados')
+    if re.search(r'enquanto\s+durarem?\s+(?:os\s+)?estoques?', text, re.I):
+        notes.append('enquanto durarem os estoques')
+    m = re.search(r'm[aá]xim[oa].{0,30}?' + _MONEY, text, re.I)
+    if m:
+        notes.append(f'Desconto máximo de {_fmt_money_br(m.group(1))}')
+    if re.search(r'\bpor\s+CPF\b', text, re.I):
+        notes.append('1 uso por CPF')
+    if re.search(r'(?:n[aã]o\s+(?:ser[aá]\s+)?aplic[aá]vel|n[aã]o\s+ser[aá]\s+aplicado).{0,40}(?:envio|frete)', text, re.I):
+        notes.append('não vale para frete')
+    if notes:
+        out['conditions'] = '. '.join(n[0].upper() + n[1:] for n in notes) if len(notes) > 1 else notes[0]
+        # junta "produtos selecionados" + "enquanto durarem os estoques" numa frase só
+        out['conditions'] = out['conditions'].replace('. Enquanto durarem', ', enquanto durarem')
+    return out
+
+
+class _CouponNeedsRedeem(ValueError):
+    """Dados do cupom entendidos, aguardando confirmação se existe código digitável."""
+
+    def __init__(self, message, partial):
+        super().__init__(message)
+        self.partial = partial
+
+
+def _coupon_fields(body):
+    """Interpreta cadastro de cupom enviado no chat pessoal (campos explícitos e/ou texto corrido)."""
+    fields = {}
+    for line in body.splitlines():
+        if ':' not in line:
+            continue
+        key, value = line.split(':', 1)
+        key = unicodedata.normalize('NFKD', key.lower()).encode('ascii', 'ignore').decode('ascii')
+        key = re.sub(r'[^a-z0-9 ]', '', key).strip()
+        fields[key] = value.strip()
+    free = _coupon_free_text(body)
+
+    def pick(*names):
+        for name in names:
+            if fields.get(name):
+                return fields[name]
+        return ''
+
+    external_id = pick('id', 'id externo', 'identificador')
+    if not external_id:
+        id_match = re.search(r'\bID\s*[:#]?\s*(\d+)\b', body, re.I)
+        external_id = id_match.group(1) if id_match else ''
+    code = pick('codigo', 'codigo do cupom')
+    if not code:
+        code_match = re.search(r'\bc[oó]digo(?:\s+do\s+cupom)?\s*:\s*([A-Za-z0-9][A-Za-z0-9_-]{2,19})\b', body, re.I)
+        code = code_match.group(1) if code_match else ''
+    url = pick('link', 'link de resgate', 'url', 'url de resgate')
+    if not url:
+        url_match = re.search(r'https?://\S+', body, re.I)
+        url = url_match.group(0).rstrip('.,);]') if url_match else ''
+    discount = pick('desconto', 'beneficio', 'beneficio promocional') or free.get('discount', '')
+    if not discount:
+        raise ValueError('Não encontrei o benefício. Informe “Desconto: 10%”, “Desconto: R$ 15” ou “Benefício: Frete grátis”.')
+
+    if external_id and not re.fullmatch(r'\d+', external_id):
+        raise ValueError('O ID externo deve conter somente números.')
+    if url:
+        parsed = urlparse(url)
+        if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+            raise ValueError('O link de resgate precisa ser uma URL completa iniciada por https:// ou http://.')
+
+    if code:
+        code = re.sub(r'\s+', '', code).upper()
+        if not re.fullmatch(r'[A-Z0-9][A-Z0-9_-]{2,19}', code):
+            raise ValueError('O código digitável deve ter de 3 a 20 caracteres (letras, números, hífen ou sublinhado).')
+
+    raw = discount.strip()
+    if re.search(r'\d\s*%', raw):
+        number = re.search(r'(\d+(?:[.,]\d+)?)\s*%', raw).group(1).replace(',', '.')
+        value = float(number)
+        if not 0 < value <= 100:
+            raise ValueError('A porcentagem precisa estar entre 0 e 100.')
+        kind, label = 'percent', ''
+    elif re.search(r'R\$\s*\d', raw, re.I):
+        number = re.search(r'R\$\s*([\d.]+(?:,\d{1,2})?)', raw, re.I).group(1)
+        number = number.replace('.', '').replace(',', '.')
+        value = float(number)
+        if value <= 0:
+            raise ValueError('O valor do desconto precisa ser maior que zero.')
+        kind, label = 'fixed', ''
+    else:
+        kind, value, label = 'custom', None, raw
+
+    minimum = pick('compra minima', 'valor minimo') or free.get('min_purchase', '')
+    if minimum:
+        minimum_text = re.sub(r'[^\d,.-]', '', minimum).replace('.', '').replace(',', '.')
+        try:
+            minimum = float(minimum_text)
+        except ValueError:
+            raise ValueError('A compra mínima precisa ser um valor, por exemplo “Compra mínima: R$ 100”.') from None
+        if minimum < 0:
+            raise ValueError('A compra mínima não pode ser negativa.')
+
+    valid_until = pick('validade', 'valido ate', 'data de validade') or free.get('valid_until', '')
+    if valid_until:
+        try:
+            if re.fullmatch(r'\d{2}/\d{2}/\d{4}', valid_until):
+                valid_until = datetime.strptime(valid_until, '%d/%m/%Y').date().isoformat()
+            else:
+                valid_until = datetime.strptime(valid_until[:10], '%Y-%m-%d').date().isoformat()
+        except ValueError:
+            raise ValueError('A validade precisa ser uma data válida no formato 15/12/2026.') from None
+
+    data = {
+        'code': code or None,
+        'external_id': external_id or None,
+        'redemption_url': url or None,
+        'discount_type': kind,
+        'discount_value': value,
+        'discount_label': label,
+        'min_purchase': (minimum or None) if minimum else None,
+        'valid_until': valid_until or None,
+        'conditions': pick('condicoes', 'observacoes') or free.get('conditions', ''),
+    }
+    # Sempre confirmar explicitamente no WhatsApp se existe código digitável.
+    # Se a resposta for NÃO, cada produto do lote usa seu próprio link como resgate.
+    data['_awaiting_code_choice'] = True
+    raise _CouponNeedsRedeem('Confirme se o cupom possui código digitável.', data)
+    return data
+
+
+_PENDING_COUPONS = {}
+_PENDING_COUPON_TTL = 30 * 60
+_PENDING_COUPON_LOCK = threading.Lock()
+
+
+def _pending_coupon_get(chat_id):
+    import time
+    with _PENDING_COUPON_LOCK:
+        item = _PENDING_COUPONS.get(chat_id)
+        if item and time.time() - item[1] > _PENDING_COUPON_TTL:
+            _PENDING_COUPONS.pop(chat_id, None)
+            return None
+        return dict(item[0]) if item else None
+
+
+def _pending_coupon_set(chat_id, data):
+    import time
+    with _PENDING_COUPON_LOCK:
+        if data is None:
+            _PENDING_COUPONS.pop(chat_id, None)
+        else:
+            _PENDING_COUPONS[chat_id] = (dict(data), time.time())
+
+
+def _coupon_saved_message(data, cid):
+    from modules.coupon_ads import coupon_display_name, discount_label
+    name = coupon_display_name({'id': cid, **data})
+    mode = f"Código digitável: {data['code']}" if data.get('code') else "Sem código: o link de cada anúncio/produto será o próprio link de resgate"
+    extra = f"\nLink adicional: {data['redemption_url']}" if data.get('code') and data.get('redemption_url') else ""
+    details = []
+    if data.get('valid_until'):
+        details.append('Validade: ' + datetime.fromisoformat(data['valid_until']).strftime('%d/%m/%Y'))
+    if data.get('min_purchase'):
+        details.append('Compra mínima: R$ ' + f"{data['min_purchase']:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.'))
+    if data.get('conditions'):
+        details.append('Condições: ' + data['conditions'])
+    more = ('\n' + '\n'.join(details)) if details else ''
+    return (f"✅ Cupom cadastrado: {name}\nBenefício: {discount_label(data)}\n{mode}{extra}{more}")
+
+
+def _coupon_saved(chat_id, data, cid):
+    """Após salvar o cupom, oferece imediatamente a montagem do lote pelo WhatsApp."""
+    batch.offer_coupon_batch(chat_id, cid)
+    _send(chat_id, _coupon_saved_message(data, cid) +
+          "\n\nDeseja adicionar produtos para criar um lote de anúncios com este cupom? Responda SIM ou NÃO.")
+
+
+def _ask_coupon_redeem(chat_id, data):
+    from modules.coupon_ads import discount_label
+    lines = []
+    if data.get('external_id'):
+        lines.append(f"• ID de identificação: {data['external_id']} (não é código digitável)")
+    lines.append(f"• Benefício: {discount_label(data)}")
+    if data.get('valid_until'):
+        lines.append('• Validade: até ' + datetime.fromisoformat(data['valid_until']).strftime('%d/%m/%Y'))
+    if data.get('min_purchase'):
+        lines.append('• Compra mínima: R$ ' + f"{data['min_purchase']:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.'))
+    if data.get('conditions'):
+        lines.append('• Condições: ' + data['conditions'])
+    _send(chat_id,
+          '📩 Entendi o cupom:\\n' + '\\n'.join(lines) +
+          '\\n\\nEsse cupom possui código que o cliente precisa digitar? Responda SIM ou NÃO.\\n'
+          'Se responder NÃO, o link do próprio anúncio/produto será usado para resgatar o desconto.\\n\\n'
+          '(Envie CANCELAR para descartar.)')
+
+
+def _finish_pending_coupon(chat_id, body):
+    """Conclui o cadastro após confirmar se existe código digitável."""
+    data = _pending_coupon_get(chat_id)
+    if not data:
+        return False
+    text = body.strip()
+    low = text.casefold()
+    if low in ('cancelar', 'cancela', 'parar'):
+        _pending_coupon_set(chat_id, None)
+        _send(chat_id, 'Cadastro do cupom cancelado.')
+        return True
+
+    if data.get('_awaiting_code_choice'):
+        if low in ('sim', 's', 'tenho', 'tem', 'possui', 'com codigo', 'com código', 'sim tem', 'sim, tem'):
+            data.pop('_awaiting_code_choice', None)
+            if data.get('code'):
+                try:
+                    cid = save_coupon(data)
+                    _pending_coupon_set(chat_id, None)
+                    _coupon_saved(chat_id, data, cid)
+                except Exception as exc:
+                    _send(chat_id, f'Não consegui concluir o cupom: {exc}')
+            else:
+                data['_awaiting_code_value'] = True
+                _pending_coupon_set(chat_id, data)
+                _send(chat_id, 'Ótimo! Envie o código que o cliente deverá digitar.\nExemplo: Código: KEDA10\n\n(Envie CANCELAR para descartar.)')
+            return True
+        if low in ('nao', 'não', 'n', 'nao tem', 'não tem', 'sem codigo', 'sem código',
+                   'nao possui', 'não possui', 'nao tem codigo', 'não tem código',
+                   'sem codigo digitavel', 'sem código digitável'):
+            data.pop('_awaiting_code_choice', None)
+            data.pop('_awaiting_code_value', None)
+            data['code'] = None
+            data['redemption_url'] = None
+            try:
+                cid = save_coupon(data)
+                _pending_coupon_set(chat_id, None)
+                _coupon_saved(chat_id, data, cid)
+            except Exception as exc:
+                _send(chat_id, f'Não consegui concluir o cupom: {exc}')
+            return True
+        _send(chat_id, 'Por favor, responda SIM se existe código digitável ou NÃO se o cliente resgata abrindo o link do anúncio.')
+        return True
+
+    if data.get('_awaiting_code_value'):
+        match = re.match(r'(?is)^\s*(?:c[oó]digo\s*[:\-]?\s*)?([A-Za-z0-9][A-Za-z0-9_-]{2,19})\s*$', text)
+        if not match:
+            _send(chat_id, 'Não consegui identificar o código. Envie no formato: Código: KEDA10')
+            return True
+        data.pop('_awaiting_code_value', None)
+        data['code'] = match.group(1).upper()
+        data['redemption_url'] = None
+        try:
+            cid = save_coupon(data)
+            _pending_coupon_set(chat_id, None)
+            _coupon_saved(chat_id, data, cid)
+        except Exception as exc:
+            _send(chat_id, f'Não consegui concluir o cupom: {exc}')
+        return True
+
+    # Compatibilidade com pendências antigas que aguardavam Código: ou Link:.
+    code_m = re.match(r'(?is)^\s*c[oó]digo\s*[:\-]?\s*(\S+)\s*$', text)
+    if code_m:
+        data['code'] = re.sub(r'\s+', '', code_m.group(1)).upper()
+        data['redemption_url'] = None
+        try:
+            cid = save_coupon(data)
+            _pending_coupon_set(chat_id, None)
+            _coupon_saved(chat_id, data, cid)
+        except Exception as exc:
+            _send(chat_id, f'Não consegui concluir o cupom: {exc}')
+        return True
+    return False
+
+
+def _handle_coupon_command(chat_id, body):
+    text = body.strip()
+    upper = text.upper()
+
+    if _finish_pending_coupon(chat_id, text):
+        return True
+
+    explicit_command = upper.startswith('CADASTRAR CUPOM')
+    natural_coupon = (
+        re.search(r'\bID\s*[:#]?\s*\d{5,}\b', text, re.I)
+        and re.search(r'cupom|desconto|benef[ií]cio|mercado livre', text, re.I)
+    )
+    if not explicit_command and not natural_coupon:
+        return False
+
+    try:
+        data = _coupon_fields(body)
+        cid = save_coupon(data)
+        _pending_coupon_set(chat_id, None)
+        _coupon_saved(chat_id, data, cid)
+    except _CouponNeedsRedeem as need:
+        _pending_coupon_set(chat_id, need.partial)
+        _ask_coupon_redeem(chat_id, need.partial)
+    except Exception as exc:
+        _send(chat_id, f"Não consegui cadastrar o cupom: {exc}\n\nFormato esperado:\nCADASTRAR CUPOM\nID: 13774391\nDesconto: 10%\nLink: https://...\nValidade: 15/12/2026\nCompra mínima: R$ 100\nCondições: ...\nCódigo: KEDA10 (opcional)\n\nTambém aceito o texto corrido do regulamento do Mercado Livre, começando por “ID 13774391 - …”.")
+    return True
+
+
 def _process_message(event):
     payload = event.get('payload') or {}
     if event.get('event') not in ('message', 'message.any') or payload.get('fromMe') is not True:
@@ -394,6 +737,15 @@ def _process_message(event):
     chat_id = payload.get('chatId') or payload.get('to') or payload.get('from')
     # O modo é intencionalmente restrito ao chat pessoal do próprio número conectado.
     body = (payload.get('body') or '').strip()
+
+    if _handle_coupon_command(chat_id, body):
+        return
+
+    if batch.handle_coupon_batch_reply(chat_id, body, _send):
+        return
+
+    if batch.handle_status(chat_id, body, _send):
+        return
 
     # Aprovação, reprovação ou publicação imediata (um ID, vários, intervalos ou TUDO do último lote).
     if batch.handle_decision(chat_id, body, _send):

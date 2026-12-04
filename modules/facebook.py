@@ -3,11 +3,18 @@ import mimetypes
 from pathlib import Path
 import requests
 from modules.db import setting, secret
+from modules.integrations import get_integration
 
 TIMEOUT = 90
 
 
+def _meta_config():
+    return get_integration("Meta", 1) or {}
+
+
 def token_source():
+    if _meta_config().get("meta_access_token"):
+        return 'secrets.toml ou integração Meta 1'
     if secret('META_PAGE_TOKEN'):
         return 'env'
     if setting('meta_page_token'):
@@ -16,9 +23,10 @@ def token_source():
 
 
 def publish_page(caption, image_paths):
-    token = secret('META_PAGE_TOKEN') or setting('meta_page_token')
-    page_id = setting('meta_page_id')
-    version = (setting('meta_graph_version', 'v27.0') or 'v27.0').strip('/')
+    cfg = _meta_config()
+    token = (cfg.get('meta_access_token') or secret('META_PAGE_TOKEN') or setting('meta_page_token') or '').strip()
+    page_id = (cfg.get('meta_page_id') or setting('meta_page_id') or '').strip()
+    version = (cfg.get('graph_version') or setting('meta_graph_version', 'v27.0') or 'v27.0').strip('/')
     if not token or not page_id:
         raise RuntimeError('Configure o token de Página e o ID da Página em Configurações > Meta.')
     images = [Path(x) for x in (image_paths or []) if x and Path(x).is_file()]

@@ -1,4 +1,8 @@
-"""Worker contínuo de vídeos. Gera MP4 e solicita aprovação; nunca publica."""
+"""Worker contínuo de vídeos. Gera MP4 e solicita aprovação; nunca publica.
+
+Anúncios com cupom (coupon_id preenchido) são ignorados aqui: têm vídeo, texto e aprovação próprios
+(modules/coupon_ads.py), disparados manualmente na página “Anúncios com cupom”.
+"""
 from __future__ import annotations
 
 import logging
@@ -7,9 +11,12 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from modules.db import BASE, conn, execute, init_db, product, query
+from modules.db import BASE, add_publication, conn, execute, init_db, product, query
 from modules.images import split_images
 from modules.video_generator import generate_product_video
+from modules.music_library import select_music
+from modules.music_recommender import recommend_music
+from modules.product_validation import validate_social_product
 
 logger = logging.getLogger("fashion_ads_video_worker")
 VIDEO_DIR = (BASE / "data" / "videos").resolve()
@@ -31,11 +38,50 @@ def _valid_video(value):
         return False
 
 
+def ensure_video_drafts():
+    """Garante rascunhos de vídeo (Facebook, Instagram, YouTube) para todo produto ativo com foto.
+
+    Produtos que já tiveram qualquer publicação de vídeo (inclusive reprovada) não são recriados.
+    """
+    rows = query(
+        "SELECT p.* FROM products p "
+        "WHERE p.status='Ativo' AND COALESCE(p.images,'')<>'' "
+        "AND NOT EXISTS (SELECT 1 FROM publications x WHERE x.product_id=p.id "
+        "AND x.media_type='video' AND x.channel IN ('Facebook','Instagram','YouTube') "
+        "AND x.coupon_id IS NULL) "
+        "ORDER BY p.id"
+    )
+    created = 0
+    for p in rows:
+        errors, _ = validate_social_product(
+            p, BASE, BASE / "data" / "images"
+        )
+        if errors:
+            logger.warning(
+                "Produto %s não receberá rascunhos de vídeo: %s",
+                p["id"], "; ".join(errors)
+            )
+            continue
+        fallback = " ".join(x for x in (p.get("title"), p.get("price")) if x).strip() or "Confira este produto"
+        for channel in VIDEO_CHANNELS:
+            prev = query(
+                "SELECT caption FROM publications WHERE product_id=? AND channel=? "
+                "AND COALESCE(caption,'')<>'' ORDER BY id DESC LIMIT 1",
+                (p["id"], channel),
+            )
+            add_publication(p["id"], channel, prev[0]["caption"] if prev else fallback,
+                            media_type="video")
+        created += 1
+        logger.info("Produto %s sem vídeo: rascunhos de vídeo criados.", p["id"])
+    return created
+
+
 def enqueue_missing_video_jobs():
+    ensure_video_drafts()
     rows = query(
         "SELECT DISTINCT p.id FROM products p "
         "JOIN publications x ON x.product_id=p.id "
-        "WHERE p.status='Ativo' AND x.media_type='video' "
+        "WHERE p.status='Ativo' AND x.media_type='video' AND x.coupon_id IS NULL "
         "AND x.channel IN ('Facebook','Instagram','YouTube') "
         "AND x.status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha') "
         "ORDER BY p.id"
@@ -44,9 +90,20 @@ def enqueue_missing_video_jobs():
 
     for row in rows:
         pid = row["id"]
+        p = product(pid)
+        errors, _ = validate_social_product(
+            p, BASE, BASE / "data" / "images"
+        )
+        if errors:
+            logger.warning(
+                "Tarefa de vídeo não enfileirada para produto %s: %s",
+                pid, "; ".join(errors)
+            )
+            continue
+
         pubs = query(
             "SELECT status,media_path,approval_sent_at FROM publications "
-            "WHERE product_id=? AND media_type='video' "
+            "WHERE product_id=? AND media_type='video' AND coupon_id IS NULL "
             "AND channel IN ('Facebook','Instagram','YouTube') "
             "AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha')",
             (pid,),
@@ -55,7 +112,7 @@ def enqueue_missing_video_jobs():
         needs = any(
             (not _valid_video(r.get("media_path")))
             or (r["status"] == "Aguardando aprovação" and not r.get("approval_sent_at"))
-            or r["status"] in ("Rascunho", "Agendado", "Falha")
+            or r["status"] in ("Rascunho", "Agendado")
             for r in pubs
         )
         if not needs:
@@ -118,13 +175,20 @@ def _mark_job(pid, status, video_path=None, error=None, retry=False):
 
 def _process_product(pid):
     p = product(pid)
-    if not p or p.get("status") != "Ativo":
-        _mark_job(pid, "Ignorado", error="Produto não está ativo.")
-        return
+    errors, _ = validate_social_product(
+        p, BASE, BASE / "data" / "images"
+    )
+    if errors:
+        reason = "; ".join(errors)
+        _mark_job(pid, "Ignorado", error=reason)
+        logger.warning(
+            "Geração de vídeo bloqueada para produto %s: %s", pid, reason
+        )
+        return []
 
     pubs = query(
         "SELECT * FROM publications WHERE product_id=? "
-        "AND media_type='video' "
+        "AND media_type='video' AND coupon_id IS NULL "
         "AND channel IN ('Facebook','Instagram','YouTube') "
         "AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha') "
         "ORDER BY id",
@@ -132,7 +196,7 @@ def _process_product(pid):
     )
     if not pubs:
         _mark_job(pid, "Concluído")
-        return
+        return []
 
     video_path = None
     job = query("SELECT video_path FROM video_jobs WHERE product_id=?", (pid,))
@@ -153,11 +217,45 @@ def _process_product(pid):
             (str(x.get("caption") or "").strip() for x in pubs if x.get("caption")),
             "",
         )
+        # Recomenda e seleciona uma faixa da biblioteca musical local.
+        music_recommendations = None
+
+        try:
+            music_recommendations = recommend_music(
+                p,
+                duration=20,
+                goal="Venda",
+            )
+            music = select_music(
+                music_recommendations,
+                VIDEO_CHANNELS,
+            )
+            logger.info(
+                "Produto %s: música selecionada pela IA: %s",
+                pid,
+                music["name"],
+            )
+        except Exception as exc:
+            logger.warning(
+                "Produto %s: recomendação musical indisponível (%s). "
+                "Usando seleção padrão da biblioteca local.",
+                pid,
+                exc,
+            )
+            music = select_music({}, VIDEO_CHANNELS)
+
         video_path = generate_product_video(
             product=p,
             caption=caption or p.get("title") or "Confira este produto",
             duration=20,
             template_id="editorial",
+            music_path=music["path"],
+        )
+
+        logger.info(
+            "Produto %s: vídeo gerado com música %s.",
+            pid,
+            music["name"],
         )
 
     if not _valid_video(video_path):
@@ -173,10 +271,12 @@ def _process_product(pid):
             and Path(old_path).resolve() == Path(video_path).resolve()
         )
 
-        if item["status"] == "Falha" or not same_video:
+        if not same_video:
+            # Publicações liberadas automaticamente continuam Aprovadas.
+            # Somente itens que estavam em Falha voltam para Rascunho.
             next_status = (
                 "Rascunho"
-                if item["status"] in ("Falha", "Aprovado")
+                if item["status"] == "Falha"
                 else item["status"]
             )
             execute(
@@ -188,7 +288,7 @@ def _process_product(pid):
 
     pending = query(
         "SELECT id FROM publications WHERE product_id=? "
-        "AND media_type='video' "
+        "AND media_type='video' AND coupon_id IS NULL "
         "AND channel IN ('Facebook','Instagram','YouTube') "
         "AND status IN ('Rascunho','Agendado','Aguardando aprovação') "
         "AND media_path=? "
@@ -197,24 +297,26 @@ def _process_product(pid):
         (pid, str(video_path)),
     )
 
+    sent_ids = []
     if pending:
-        from modules.approval import send_for_approval
+        from modules.approval import send_group_for_approval
 
-        for item in pending:
-            pub_id = item["id"]
-            ok, message = send_for_approval(pub_id)
-            if not ok:
-                raise RuntimeError(message)
-
+        pub_ids = [item["id"] for item in pending]
+        ok, message = send_group_for_approval(pub_ids)
+        if not ok:
+            raise RuntimeError(message)
+        for pub_id in pub_ids:
             execute(
                 "UPDATE publications SET approval_sent_at=? "
                 "WHERE id=? AND status='Aguardando aprovação' "
                 "AND approval_sent_at IS NULL",
                 (_now(), pub_id),
             )
-            logger.info("Produto %s: %s", pid, message)
+        sent_ids = pub_ids
+        logger.info("Produto %s: %s", pid, message)
 
     _mark_job(pid, "Concluído", video_path=video_path)
+    return sent_ids
 
 
 
@@ -228,20 +330,42 @@ def recover_stale_jobs(minutes=15):
     )
 
 
+def _send_cycle_summary(sent_ids):
+    """Uma única mensagem fechando o lote de vídeos enviados neste ciclo."""
+    if len(sent_ids) < 2:
+        return
+    from modules import waha
+    from modules.approval import approval_chat
+
+    chat = approval_chat()
+    if not chat:
+        return
+    ids = " ".join(str(i) for i in sorted(sent_ids))
+    text = (f"🏁 *{len(sent_ids)} anúncio(s) de vídeo* aguardando aprovação.\n\n"
+            f"✅ *APROVAR {ids}*\n❌ *REPROVAR {ids}*\n\n"
+            "Ou *APROVAR TUDO* para aprovar todo o último lote, vídeos incluídos.")
+    try:
+        waha.send_text(chat, text)
+    except Exception:
+        logger.exception("Não consegui enviar o resumo dos vídeos")
+
+
 def process_cycle():
     recover_stale_jobs()
     added = enqueue_missing_video_jobs()
     processed = 0
+    sent_ids = []
     while True:
         pid = _claim_job()
         if pid is None:
             break
         processed += 1
         try:
-            _process_product(pid)
+            sent_ids += _process_product(pid) or []
         except Exception as exc:
             logger.exception("Falha ao processar vídeo do produto %s", pid)
             _mark_job(pid, "Falha", error=exc, retry=True)
+    _send_cycle_summary(sent_ids)
     return {"enqueued": added, "processed": processed}
 
 
@@ -264,7 +388,7 @@ def dry_run():
     rows = query(
         "SELECT DISTINCT p.id,p.title FROM products p "
         "JOIN publications x ON x.product_id=p.id "
-        "WHERE p.status='Ativo' AND x.media_type='video' "
+        "WHERE p.status='Ativo' AND x.media_type='video' AND x.coupon_id IS NULL "
         "AND x.channel IN ('Facebook','Instagram','YouTube') "
         "AND x.status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha') "
         "ORDER BY p.id"
@@ -273,7 +397,7 @@ def dry_run():
     for row in rows:
         pubs = query(
             "SELECT id,channel,status,media_path,approval_sent_at FROM publications "
-            "WHERE product_id=? AND media_type='video' "
+            "WHERE product_id=? AND media_type='video' AND coupon_id IS NULL "
             "AND channel IN ('Facebook','Instagram','YouTube') "
             "ORDER BY id",
             (row["id"],),

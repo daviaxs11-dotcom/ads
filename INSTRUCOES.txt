@@ -1,0 +1,16 @@
+ATUALIZAÇÃO DA VALIDAÇÃO META
+
+Copie os dois arquivos mantendo as pastas:
+- pages/6_Configuracoes.py -> substitui o arquivo existente
+- modules/meta_credentials.py -> adiciona/substitui o módulo
+
+Antes de substituir, faça uma cópia de segurança dos dois arquivos atuais.
+Reinicie o Streamlit depois da cópia.
+
+Na tela Configurações > Meta:
+1. O botão "Testar credenciais Meta" valida o token da Página e o ID do Instagram.
+2. O campo opcional "Token de usuário da Meta" permite consultar permissões e páginas acessíveis.
+3. O token de usuário é usado somente no teste e não é salvo.
+O teste é somente de leitura e não publica conteúdo.
+
+Sintaxe dos dois arquivos verificada. A validação real na API depende dos seus tokens e permissões Meta.

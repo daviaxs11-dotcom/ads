@@ -18,11 +18,13 @@ NAV = [
     ]),
     ('Anúncios', [
         ('pages/3_Criar_anuncio.py', 'Criar anúncios', ':material/auto_awesome:'),
+        ('pages/8_Anuncios_com_cupom.py', 'Anúncios com cupom', ':material/sell:'),
         ('pages/4_Agendar_publicar.py', 'Agendar e publicar', ':material/event:'),
         ('pages/5_Historico.py', 'Acompanhamento', ':material/receipt_long:'),
     ]),
     ('Sistema', [
         ('pages/6_Configuracoes.py', 'Configurações', ':material/settings:'),
+        ('pages/9_Gerenciar_Paginas.py', 'Gerenciar Páginas', ':material/share:'),
     ]),
 ]
 

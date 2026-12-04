@@ -2,7 +2,7 @@
 
 set -u
 
-BASE="$HOME/Área de trabalho/fashion_ads_manager"
+BASE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 cd "$BASE" || exit 1
 
 PY="$BASE/.venv/bin/python"

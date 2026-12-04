@@ -4,11 +4,12 @@ from modules.db import init_db, setting, set_setting, secret
 from modules.facebook import token_source
 from modules.ui import sidebar
 from modules.theme import page_header
+from modules.youtube import connect_youtube, youtube_connection
 
 st.set_page_config(page_title='Configurações', page_icon='⚙️', layout='wide')
 init_db()
 sidebar()
-page_header('<em>Configurações</em>', 'Conecte Gemini, Meta e WhatsApp. Chaves sensíveis ficam melhor em secrets.toml.', kicker='Sistema')
+page_header('<em>Configurações</em>', 'Conecte Gemini, Meta, YouTube e WhatsApp e gerencie páginas e canais. Chaves sensíveis ficam melhor em secrets.toml.', kicker='Sistema')
 
 st.subheader('Google Gemini — inteligência artificial')
 st.caption('Modelo utilizado para criar os anúncios: gemini-3.5-flash.')
@@ -29,8 +30,60 @@ with st.form('gemini_config'):
 st.markdown('Obtenha sua chave no [Google AI Studio](https://aistudio.google.com/apikey).')
 
 st.divider()
-st.header('Meta — Facebook e Instagram')
-st.write('Use um app da Meta e um token de acesso de Página com as permissões necessárias. A conta do Instagram precisa ser profissional e vinculada à Página.')
+st.header('YouTube — conexão padrão do aplicativo')
+
+st.caption(
+    'Conexão legada do aplicativo principal. Para os cinco canais independentes, use '
+    'a seção Integrações independentes mais abaixo.'
+)
+
+if secret("YOUTUBE_CLIENT_ID") and secret("YOUTUBE_CLIENT_SECRET"):
+    st.info("Credenciais encontradas em variáveis de ambiente ou secrets.toml. Essa configuração tem prioridade sobre o banco de dados.")
+else:
+    with st.form("youtube_credentials_form"):
+        youtube_client_id = st.text_input(
+            "Google Client ID",
+            value=setting("youtube_client_id"),
+            help="Use uma credencial OAuth do tipo Aplicativo para computador.",
+        )
+        youtube_client_secret = st.text_input(
+            "Google Client Secret",
+            value=setting("youtube_client_secret"),
+            type="password",
+        )
+        save_youtube_credentials = st.form_submit_button("Salvar credenciais")
+
+    if save_youtube_credentials:
+        if not youtube_client_id.strip() or not youtube_client_secret.strip():
+            st.error("Informe o Client ID e o Client Secret.")
+        else:
+            set_setting("youtube_client_id", youtube_client_id.strip())
+            set_setting("youtube_client_secret", youtube_client_secret.strip())
+            st.success("Credenciais do YouTube salvas.")
+
+youtube_channel = youtube_connection()
+
+if youtube_channel:
+    st.success(f"Canal conectado: {youtube_channel}")
+else:
+    st.warning("Canal YouTube ainda não conectado.")
+
+if st.button("Conectar canal YouTube", key="connect_youtube_channel"):
+    try:
+        channel_name = connect_youtube()
+        st.success(f"Canal conectado com sucesso: {channel_name}")
+    except Exception as exc:
+        st.error(f"Não foi possível conectar o YouTube: {exc}")
+
+st.caption(
+    "A autorização abre o navegador deste computador. No Google Cloud, "
+    "ative a YouTube Data API v3 e configure uma credencial OAuth de "
+    "Aplicativo para computador. Para maior segurança, prefira guardar "
+    "as credenciais em .streamlit/secrets.toml."
+)
+
+st.header('Meta — conexão padrão do aplicativo')
+st.write('Configuração legada do aplicativo principal. As cinco integrações compartilháveis de Facebook e Instagram são configuradas na seção Integrações independentes abaixo.')
 source = token_source()
 if source == 'env':
     st.success('Token Meta carregado por variável de ambiente ou secrets.toml.')
@@ -76,9 +129,215 @@ if col2.button('Verificar configuração do Instagram', use_container_width=True
         st.success(f"Instagram conectado: @{data.get('username', data.get('id'))} ({data.get('account_type','conta profissional')}).")
     except Exception as exc:
         st.error(f'Falha na verificação do Instagram: {exc}')
+
+st.divider()
+st.subheader('Validação completa das credenciais Meta')
+st.caption(
+    'Teste somente de leitura: valida o token da Página, confere a conta profissional '
+    'do Instagram e, opcionalmente, lista as permissões e páginas acessíveis por um token de usuário.'
+)
+user_meta_token = st.text_input(
+    'Token de usuário da Meta (opcional — necessário para listar permissões e páginas)',
+    type='password',
+    key='meta_user_token_validation',
+    help='Este token é usado apenas durante o teste e não é salvo no banco de dados.'
+)
+if st.button('Testar credenciais Meta', type='primary', key='test_full_meta_credentials'):
+    try:
+        from modules.meta import _token as _configured_meta_token, _version as _configured_meta_version
+        from modules.meta_credentials import (
+            test_page_credentials, test_user_credentials, MetaCredentialsError
+        )
+        with st.spinner('Validando credenciais na Meta...'):
+            page_result = test_page_credentials(
+                _configured_meta_token(),
+                setting('meta_page_id'),
+                setting('meta_ig_user_id'),
+                setting('meta_graph_version', _configured_meta_version()),
+            )
+            st.success(
+                f"Token da Página válido. Facebook: "
+                f"{page_result['page'].get('name') or page_result['page'].get('id')}."
+            )
+            if page_result.get('instagram'):
+                ig_result = page_result['instagram']
+                if ig_result.get('matches_page_link') is True:
+                    st.success(f"Instagram válido e vinculado à Página: @{ig_result.get('username') or ig_result.get('id')}.")
+                elif ig_result.get('matches_page_link') is False:
+                    st.warning(
+                        f"Instagram @{ig_result.get('username') or ig_result.get('id')} respondeu, "
+                        "mas o ID não corresponde à conta vinculada retornada pela Página."
+                    )
+                else:
+                    st.info(f"Instagram respondeu: @{ig_result.get('username') or ig_result.get('id')}.")
+            else:
+                st.info('Nenhum ID de Instagram foi configurado para validar.')
+
+        if user_meta_token.strip():
+            with st.spinner('Consultando permissões e páginas do token de usuário...'):
+                user_result = test_user_credentials(
+                    user_meta_token,
+                    setting('meta_graph_version', _configured_meta_version()),
+                )
+            st.success(
+                f"Token de usuário válido: "
+                f"{user_result['user'].get('name') or user_result['user'].get('id')}."
+            )
+            st.write('**Permissões retornadas pela Meta**')
+            if user_result['permissions']:
+                st.dataframe(user_result['permissions'], use_container_width=True)
+            else:
+                st.warning('A Meta não retornou permissões para esse token.')
+            st.write('**Páginas acessíveis por esse token**')
+            if user_result['pages']:
+                st.dataframe(user_result['pages'], use_container_width=True)
+            else:
+                st.warning('Nenhuma Página foi retornada. Confira pages_show_list e o acesso do usuário.')
+        else:
+            st.info(
+                'Para consultar a lista de permissões concedidas e todas as páginas acessíveis, '
+                'informe também um token de usuário. O token da Página foi validado separadamente.'
+            )
+    except Exception as exc:
+        st.error(f'Falha na validação das credenciais Meta: {exc}')
+
 st.caption('Permissões normalmente necessárias: pages_show_list, pages_read_engagement, pages_manage_posts, instagram_basic e instagram_content_publish. A Meta pode exigir revisão do app e acesso avançado.')
 st.info('Importante: o Instagram precisa buscar cada imagem por uma URL pública HTTPS. O app copia as fotos para /app/static/fashion_ads/. A URL acima precisa apontar para esta aplicação, acessível pela internet. localhost não funciona para o servidor da Meta.')
 st.markdown('[Meta for Developers](https://developers.facebook.com/) · [Publicação de fotos no Facebook](https://developers.facebook.com/docs/graph-api/reference/page/photos/) · [Instagram API](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api)')
+
+st.divider()
+st.header("Integrações independentes — Meta e YouTube")
+st.caption("Configure cinco conexões Meta compartilháveis entre Facebook e Instagram e cinco autorizações OAuth independentes do YouTube.")
+
+from modules.integrations import (
+    ensure_integrations, list_integrations, get_integration, save_integration,
+    test_meta_integration, connect_youtube_integration, test_youtube_integration,
+    integration_sources, disconnect_youtube_integration,
+)
+ensure_integrations()
+meta_tab, youtube_tab = st.tabs(["Meta · 5 integrações", "YouTube · 5 integrações"])
+
+with meta_tab:
+    st.info("As credenciais definidas em .streamlit/secrets.toml têm prioridade sobre os valores salvos no banco. O arquivo é lido também pelos workers e scripts.")
+    for item in list_integrations("Meta"):
+        slot = item["slot"]
+        locked = integration_sources("Meta", slot)  # campos vindos do secrets.toml/ambiente
+        label_status = "✅" if item.get("meta_access_token") else "⚠️"
+        with st.expander(f'{label_status} Meta {slot} · {item.get("name") or "Integração"}', expanded=(slot == 1)):
+            if locked:
+                names = {"meta_access_token": "token", "meta_page_id": "ID da Página",
+                         "instagram_user_id": "ID do Instagram", "graph_version": "versão Graph"}
+                st.caption("Definidos em secrets.toml/ambiente (não editáveis aqui): "
+                           + ", ".join(names[k] for k in names if k in locked))
+            with st.form(f"meta_slot_form_{slot}"):
+                name = st.text_input("Nome da integração", item.get("name") or f"Meta {slot}", key=f"meta_name_{slot}")
+                page_id_slot = st.text_input("ID da Página Facebook (opcional)", item.get("meta_page_id") or "",
+                                             key=f"meta_page_{slot}", disabled="meta_page_id" in locked)
+                ig_id_slot = st.text_input("ID profissional do Instagram (opcional)", item.get("instagram_user_id") or "",
+                                           key=f"meta_ig_{slot}", disabled="instagram_user_id" in locked)
+                graph_version = st.text_input("Versão Graph API", item.get("graph_version") or "v27.0",
+                                              key=f"meta_version_{slot}", disabled="graph_version" in locked)
+                token = st.text_input("Token de acesso Meta (em branco mantém o atual)", type="password",
+                                      key=f"meta_token_{slot}", disabled="meta_access_token" in locked)
+                clear_token = st.checkbox("Remover token desta integração", key=f"meta_clear_{slot}",
+                                          disabled="meta_access_token" in locked)
+                if st.form_submit_button(f"Salvar Meta {slot}"):
+                    problems = []
+                    for label, value in (("ID da Página", page_id_slot), ("ID do Instagram", ig_id_slot)):
+                        if value.strip() and not value.strip().isdigit():
+                            problems.append(f"{label} deve conter apenas números.")
+                    if problems:
+                        for msg in problems:
+                            st.error(msg)
+                    else:
+                        values = {"name": name.strip() or f"Meta {slot}"}
+                        # campos travados pelo secrets.toml não são copiados para o banco
+                        if "meta_page_id" not in locked:
+                            values["meta_page_id"] = page_id_slot.strip()
+                        if "instagram_user_id" not in locked:
+                            values["instagram_user_id"] = ig_id_slot.strip()
+                        if "graph_version" not in locked:
+                            values["graph_version"] = graph_version.strip() or "v27.0"
+                        if "meta_access_token" not in locked:
+                            if clear_token:
+                                values["meta_access_token"] = ""
+                            elif token.strip():
+                                values["meta_access_token"] = token.strip()
+                        save_integration("Meta", slot, **values)
+                        st.success(f"Integração Meta {slot} salva.")
+                        st.rerun()
+            if "meta_access_token" in locked:
+                st.caption("Token configurado · valor oculto (secrets.toml/ambiente)")
+            elif item.get("meta_access_token"):
+                st.caption("Token configurado · valor oculto (salvo no banco local)")
+            else:
+                st.caption("Token pendente · informe acima ou configure em .streamlit/secrets.toml")
+            if st.button(f"Testar integração Meta {slot}", key=f"test_meta_slot_{slot}"):
+                try:
+                    result = test_meta_integration(get_integration("Meta", slot))
+                    if result.get("page"):
+                        st.success(f'Facebook conectado: {result["page"].get("name") or result["page"].get("id")}')
+                    if result.get("instagram"):
+                        ig = result["instagram"]
+                        st.success(f'Instagram conectado: @{ig.get("username") or ig.get("id")}')
+                        if ig.get("matches_page_link") is False:
+                            st.warning("O Instagram informado não corresponde à conta vinculada retornada pela Página.")
+                    st.info("Teste somente de leitura concluído.")
+                except Exception as exc:
+                    st.error(f"Falha na integração Meta {slot}: {exc}")
+
+with youtube_tab:
+    for item in list_integrations("YouTube"):
+        slot = item["slot"]
+        yt_status = "✅" if item.get("youtube_channel_name") else "⚠️"
+        with st.expander(f'{yt_status} YouTube {slot} · {item.get("name") or "Integração"}', expanded=(slot == 1)):
+            with st.form(f"youtube_slot_form_{slot}"):
+                name = st.text_input("Nome da integração", item.get("name") or f"YouTube {slot}", key=f"yt_name_{slot}")
+                client_id = st.text_input("Google OAuth Client ID", item.get("google_client_id") or "", key=f"yt_client_id_{slot}")
+                client_secret = st.text_input("Google OAuth Client Secret (em branco mantém o atual)", type="password", key=f"yt_client_secret_{slot}")
+                clear_secret = st.checkbox("Remover Client Secret desta integração", key=f"yt_clear_{slot}")
+                if st.form_submit_button(f"Salvar YouTube {slot}"):
+                    values = {"name": name.strip() or f"YouTube {slot}", "google_client_id": client_id.strip()}
+                    if clear_secret:
+                        values["google_client_secret"] = ""
+                    elif client_secret.strip():
+                        values["google_client_secret"] = client_secret.strip()
+                    changed_client = client_id.strip() != (item.get("google_client_id") or "") or bool(client_secret.strip()) or clear_secret
+                    save_integration("YouTube", slot, **values)
+                    if changed_client and item.get("youtube_channel_name"):
+                        st.warning("As credenciais mudaram: reconecte o canal para gerar uma nova autorização.")
+                    st.success(f"Credenciais YouTube {slot} salvas.")
+                    st.rerun()
+            if item.get("youtube_channel_name"):
+                st.success(f'Canal autorizado: {item["youtube_channel_name"]} ({item.get("youtube_channel_id") or "ID não informado"})')
+            elif not item.get("google_client_id") or not item.get("google_client_secret"):
+                st.warning("Configure o Client ID e o Client Secret para autorizar este canal.")
+            col_connect, col_test, col_disc = st.columns(3)
+            if col_connect.button(f"Conectar canal {slot}", key=f"connect_yt_slot_{slot}"):
+                try:
+                    with st.spinner("Abrindo autorização Google..."):
+                        channel = connect_youtube_integration(slot)
+                    st.success(f"Canal YouTube {slot} conectado: {channel}")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Falha ao conectar YouTube {slot}: {exc}")
+            if col_test.button(f"Testar canal {slot}", key=f"test_yt_slot_{slot}"):
+                try:
+                    channel = test_youtube_integration(slot)
+                    st.success(f'Conexão válida: {channel["name"]} · {channel["id"]}')
+                except Exception as exc:
+                    st.error(f"Falha na integração YouTube {slot}: {exc}")
+            if col_disc.button(f"Desconectar canal {slot}", key=f"disc_yt_slot_{slot}"):
+                try:
+                    disconnect_youtube_integration(slot)
+                    st.success(f"Autorização do YouTube {slot} removida.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Falha ao desconectar YouTube {slot}: {exc}")
+
+st.divider()
+from modules.page_manager_ui import render_page_manager
+render_page_manager()
 
 st.divider()
 st.header('WhatsApp — WAHA no Docker')

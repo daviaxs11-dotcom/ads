@@ -1,0 +1,23 @@
+PACOTE ESSENCIAL — FASHION ADS MANAGER
+Gerado em: 01/12/2026 22:43:35
+Origem: /home/davi/Área de trabalho/fashion_ads_manager
+
+Incluído:
+- Código principal, módulos e páginas Streamlit.
+- Scripts de execução e utilitários do projeto.
+- Recursos e templates, incluindo arquivos-fonte do Remotion quando presentes.
+- Código-fonte do catálogo KedaStore.
+- Configuração geral do Streamlit e modelos de configuração de exemplo.
+- Biblioteca musical local em pastas music/audio/data/music, quando presente.
+- Dependências Python e arquivos de instalação/documentação.
+
+Excluído:
+- .env real, secrets.toml real, tokens, credenciais e chaves privadas.
+- Banco SQLite e dados pessoais/operacionais.
+- .venv, node_modules, caches, .git, logs e backups.
+- Fotos de produtos e arquivos gerados em data/images.
+- Vídeos MP4 e outros vídeos gerados.
+
+Observação: após extrair, instale as dependências de requirements.txt e configure
+as credenciais a partir dos arquivos .example incluídos. O banco de dados e as
+pastas operacionais são recriados pelo próprio aplicativo quando necessário.

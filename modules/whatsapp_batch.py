@@ -20,9 +20,9 @@ from urllib.parse import urlparse
 
 from modules import copywriter, mercadolivre, waha
 from modules.db import (
-    approve_publication, execute, product, publication_for_approval, query,
-    reject_publication, request_publication_approval, save_platform_drafts,
-    save_product, set_setting, setting,
+    BASE, approve_publication, coupon_block_reason, execute, get_coupon, product,
+    publication_for_approval, query, reject_publication, request_publication_approval,
+    save_platform_drafts, save_product, set_setting, setting,
 )
 from modules.images import join_images, split_images
 
@@ -42,9 +42,10 @@ _lock = threading.Lock()
 HELP = (
     '🤖 *Comandos do lote*\n\n'
     '🔗 Envie links do Mercado Livre (vários, juntos ou separados): eles entram na fila e nada é processado ainda.\n'
-    '▶️ *INICIAR PROGRAMA*: processa a fila, um link por vez, e devolve tudo para aprovação.\n'
-    '📋 *FILA*: ver o que está esperando · *LIMPAR FILA*: esvaziar\n\n'
-    '⚙️ *CANAIS 1,2,5*: escolher onde anunciar (1 Facebook, 2 Instagram, 3 TikTok, 4 WhatsApp, 5 YouTube)\n'
+    '▶️ *INICIAR PROGRAMA*: processa a fila comum de produtos.\n'
+    '🎟️ Depois de cadastrar um cupom, responda SIM para montar um lote com ele; envie links e use *INICIAR LOTE COM CUPOM*.\n'
+    '📋 *FILA*: ver fila comum · *FILA CUPOM*: ver lote de cupons · *CANCELAR LOTE CUPOM*: limpar lote de cupom\n\n'
+    '⚙️ *CANAIS 1,2,5*: Facebook, Instagram e YouTube (canais usados nos anúncios com cupom).\n'
     '🗓️ *AGENDAR 25/11/2026 14:30*: horário do primeiro produto · *INTERVALO 30*: minutos entre produtos · '
     '*AGENDAR AGORA*: sem horário\n\n'
     '✅ *APROVAR TUDO* · *APROVAR TUDO MENOS 41 45* · *APROVAR 41-45* · *APROVAR 41 42*\n'
@@ -98,6 +99,81 @@ def parse_ids(text):
 
 def _fmt_ids(ids):
     return ', '.join(f'#{i}' for i in ids)
+
+
+# -------------------------------------------------------- lote com cupom (WhatsApp)
+def _coupon_state_key(chat_id):
+    return 'whatsapp_coupon_batch:' + str(chat_id)
+
+
+def _coupon_batch_state(chat_id):
+    raw = setting(_coupon_state_key(chat_id), '')
+    try:
+        value = json.loads(raw) if raw else None
+        return value if isinstance(value, dict) else None
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def _set_coupon_batch_state(chat_id, value):
+    set_setting(_coupon_state_key(chat_id), json.dumps(value, ensure_ascii=False) if value else '')
+
+
+def offer_coupon_batch(chat_id, coupon_id):
+    """Após cadastrar um cupom, pergunta se o usuário quer montar um lote no WhatsApp."""
+    _set_coupon_batch_state(chat_id, {'coupon_id': int(coupon_id), 'awaiting_choice': True, 'collecting': False})
+
+
+def handle_coupon_batch_reply(chat_id, body, send):
+    """Consome SIM/NÃO da pergunta feita logo após o cadastro do cupom."""
+    state = _coupon_batch_state(chat_id)
+    if not state or not state.get('awaiting_choice'):
+        return False
+    answer = _norm(body)
+    if answer in ('SIM', 'S', 'QUERO', 'SIM QUERO'):
+        coupon = get_coupon(state.get('coupon_id'))
+        if not coupon or coupon.get('status') != 'Ativo':
+            _set_coupon_batch_state(chat_id, None)
+            _say(send, chat_id, '⚠️ Não encontrei esse cupom ativo. Cadastre ou reative o cupom e tente novamente.')
+            return True
+        state.update(awaiting_choice=False, collecting=True)
+        _set_coupon_batch_state(chat_id, state)
+        _say(send, chat_id,
+             f"📦 *Lote com cupom iniciado!* Cupom: {coupon.get('code') or ('ID externo ' + str(coupon.get('external_id') or coupon['id']))}.\n\n"
+             'Envie os links dos produtos do Mercado Livre, juntos ou aos poucos. '
+             'Quando terminar, envie *INICIAR LOTE COM CUPOM*.\n'
+             'Para desistir, envie *CANCELAR LOTE CUPOM*.')
+        return True
+    if answer in ('NAO', 'N', 'NÃO', 'AGORA NAO', 'AGORA NÃO'):
+        _set_coupon_batch_state(chat_id, None)
+        _say(send, chat_id, 'Tudo bem! O cupom foi cadastrado. Quando quiser montar o lote, cadastre outro cupom ou use a tela de cupons.')
+        return True
+    if answer in ('CANCELAR', 'CANCELA', 'PARAR'):
+        _set_coupon_batch_state(chat_id, None)
+        _say(send, chat_id, 'Pergunta do lote cancelada. O cupom continua cadastrado.')
+        return True
+    _say(send, chat_id, 'Responda *SIM* para adicionar produtos ao lote deste cupom ou *NÃO* para encerrar.')
+    return True
+
+
+def _show_coupon_queue(chat_id, send):
+    rows = query("SELECT * FROM whatsapp_queue WHERE chat_id=? AND coupon_id IS NOT NULL AND status=? ORDER BY id",
+                 (chat_id, QUEUED))
+    if not rows:
+        _say(send, chat_id, '📭 Não há produtos aguardando no lote com cupom. Envie links e depois INICIAR LOTE COM CUPOM.')
+        return
+    coupon_ids = list(dict.fromkeys(r.get('coupon_id') for r in rows if r.get('coupon_id')))
+    names = []
+    for cid in coupon_ids:
+        c = get_coupon(cid)
+        if c:
+            names.append(c.get('code') or ('ID ' + str(c.get('external_id') or cid)))
+    lines = [f'📦 *Fila de anúncios com cupom* — {len(rows)} produto(s)', 'Cupom(ns): ' + ', '.join(names)]
+    lines.extend(f'{i}. {r["url"][:90]}' for i, r in enumerate(rows[:20], 1))
+    if len(rows) > 20:
+        lines.append(f'… e mais {len(rows) - 20} produto(s).')
+    lines.append('Envie *INICIAR LOTE COM CUPOM* quando terminar.')
+    _say(send, chat_id, '\n'.join(lines))
 
 
 # ---------------------------------------------------------------- configuração
@@ -170,31 +246,48 @@ def _set_schedule(chat_id, arg, send):
 
 # ---------------------------------------------------------------- fila
 def queue_links(chat_id, body, send):
-    """Coloca na fila os links do Mercado Livre da mensagem. True se havia algum."""
+    """Coloca links do Mercado Livre na fila comum ou na fila do cupom em coleta."""
     ml, other = extract_links(body)
     if not ml:
         return False
+    state = _coupon_batch_state(chat_id)
+    coupon_id = state.get('coupon_id') if state and state.get('collecting') else None
+    if coupon_id:
+        coupon = get_coupon(coupon_id)
+        if not coupon or coupon.get('status') != 'Ativo':
+            _set_coupon_batch_state(chat_id, None)
+            _say(send, chat_id, '⚠️ O cupom associado ao lote não está mais ativo. Cadastre outro cupom para continuar.')
+            return True
     now = datetime.now().isoformat(timespec='seconds')
     added, duplicated = 0, 0
     for url in ml:
-        dup = query("SELECT id FROM whatsapp_queue WHERE chat_id=? AND url=? AND status IN (?,?)",
-                    (chat_id, url, QUEUED, RUNNING))
+        dup = query("SELECT id FROM whatsapp_queue WHERE chat_id=? AND url=? AND status IN (?,?) "
+                    "AND COALESCE(coupon_id,0)=COALESCE(?,0)",
+                    (chat_id, url, QUEUED, RUNNING, coupon_id))
         if dup:
             duplicated += 1
             continue
-        execute('INSERT INTO whatsapp_queue(chat_id,url,status,created_at,updated_at) VALUES(?,?,?,?,?)',
-                (chat_id, url, QUEUED, now, now))
+        execute('INSERT INTO whatsapp_queue(chat_id,url,status,created_at,updated_at,coupon_id) VALUES(?,?,?,?,?,?)',
+                (chat_id, url, QUEUED, now, now, coupon_id))
         added += 1
-    waiting = query('SELECT COUNT(*) n FROM whatsapp_queue WHERE chat_id=? AND status=?', (chat_id, QUEUED))[0]['n']
+    if coupon_id:
+        waiting = query('SELECT COUNT(*) n FROM whatsapp_queue WHERE chat_id=? AND coupon_id=? AND status=?',
+                        (chat_id, coupon_id, QUEUED))[0]['n']
+    else:
+        waiting = query('SELECT COUNT(*) n FROM whatsapp_queue WHERE chat_id=? AND coupon_id IS NULL AND status=?',
+                        (chat_id, QUEUED))[0]['n']
     parts = []
     if added:
-        parts.append(f'📥 {added} link(s) adicionado(s) à fila.' if added > 1 else '📥 Link adicionado à fila.')
+        parts.append(f'📥 {added} produto(s) adicionado(s) ao lote com cupom.' if coupon_id else
+                     (f'📥 {added} link(s) adicionado(s) à fila.' if added > 1 else '📥 Link adicionado à fila.'))
     if duplicated:
-        parts.append(f'↩️ {duplicated} já estava(m) na fila.')
+        parts.append(f'↩️ {duplicated} link(s) já estava(m) na fila.')
     if other:
         parts.append(f'🚫 Ignorei {len(other)} link(s) que não são do Mercado Livre.')
     parts.append(f'*Na fila agora: {waiting}.*')
-    if _state['running']:
+    if coupon_id:
+        parts.append('Envie mais links ou *INICIAR LOTE COM CUPOM* quando terminar.')
+    elif _state['running']:
         parts.append('Há um lote em andamento; estes links ficam para o próximo *INICIAR PROGRAMA*.')
     else:
         parts.append('Envie mais links ou *INICIAR PROGRAMA* quando quiser começar.')
@@ -222,12 +315,133 @@ def _show_queue(chat_id, send):
     _say(send, chat_id, '\n'.join(lines))
 
 
+def handle_status(chat_id, body, send):
+    """Responde STATUS com a situação real das publicações do último lote."""
+    if _norm(body) != "STATUS":
+        return False
+
+    last = query(
+        "SELECT MAX(batch_id) b FROM whatsapp_queue "
+        "WHERE chat_id=? AND pub_ids IS NOT NULL",
+        (chat_id,),
+    )[0]["b"]
+
+    if not last:
+        _say(send, chat_id, "Ainda não encontrei publicações vinculadas a um lote deste chat.")
+        return True
+
+    queue_rows = query(
+        "SELECT pub_ids FROM whatsapp_queue "
+        "WHERE chat_id=? AND batch_id=? AND pub_ids IS NOT NULL ORDER BY id",
+        (chat_id, last),
+    )
+
+    ids = []
+    for row in queue_rows:
+        try:
+            values = json.loads(row["pub_ids"] or "[]")
+            for value in values:
+                pid = int(value)
+                if pid not in ids:
+                    ids.append(pid)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            logger.warning("Lista de publicações inválida no lote %s.", last)
+
+    if not ids:
+        _say(send, chat_id, f"O último lote é #{last}, mas ainda não possui IDs de publicações registrados.")
+        return True
+
+    placeholders = ",".join("?" for _ in ids)
+    rows = query(
+        "SELECT x.id, x.channel, x.status, x.error, x.scheduled_at, "
+        "p.title AS product_title "
+        "FROM publications x "
+        "LEFT JOIN products p ON p.id=x.product_id "
+        f"WHERE x.id IN ({placeholders})",
+        tuple(ids),
+    )
+    by_id = {int(row["id"]): row for row in rows}
+
+    icons = {
+        "Publicado": "✅",
+        "Aprovado": "🟢",
+        "Aguardando aprovação": "🕒",
+        "Agendado": "📅",
+        "Publicando": "🚀",
+        "Rascunho": "📝",
+        "Reprovado": "⛔",
+        "Falha": "❌",
+        "Pendente": "⏳",
+    }
+
+    lines = [f"📊 STATUS DO ÚLTIMO LOTE #{last}", ""]
+    counts = {}
+
+    for pid in ids:
+        row = by_id.get(pid)
+        if not row:
+            status = "Registro não encontrado"
+            lines.append(f"• #{pid} — {status}")
+            counts[status] = counts.get(status, 0) + 1
+            continue
+
+        status = row["status"] or "Sem status"
+        channel = row["channel"] or "Canal não informado"
+        title = row["product_title"] or "Produto sem título"
+        icon = icons.get(status, "ℹ️")
+
+        lines.append(
+            f"{icon} *#{pid} — {channel}*\n"
+            f"Produto: {title[:75]}\n"
+            f"Status: *{status}*"
+        )
+
+        if row["scheduled_at"] and status == "Agendado":
+            lines.append(f"Agendamento: {row['scheduled_at']}")
+
+        if status == "Falha" and row["error"]:
+            lines.append(f"Motivo: {str(row['error'])[:180]}")
+
+        counts[status] = counts.get(status, 0) + 1
+
+    lines.extend(["", f"Total de publicações: {len(ids)}", "", "Resumo:"])
+    for status, amount in sorted(counts.items()):
+        lines.append(f"• {status}: {amount}")
+
+    message = "\n".join(lines)
+
+    # Divide mensagens longas para respeitar o limite de envio.
+    while len(message) > 3500:
+        cut = message.rfind("\n", 0, 3500)
+        if cut < 1:
+            cut = 3500
+        _say(send, chat_id, message[:cut])
+        message = message[cut:].lstrip("\n")
+
+    if message:
+        _say(send, chat_id, message)
+
+    return True
+
+
 # ---------------------------------------------------------------- comandos
 def handle_command(chat_id, body, send):
     """Interpreta INICIAR PROGRAMA, FILA, CANAIS etc. True se a mensagem era um comando."""
     n = _norm(body)
     if not n:
         return False
+    if re.fullmatch(r'INICIAR LOTE (?:COM )?CUPOM[ .!]*', n):
+        start_batch(chat_id, send, coupon_only=True)
+        return True
+    if n in ('FILA CUPOM', 'VER FILA CUPOM', 'LOTE CUPOM'):
+        _show_coupon_queue(chat_id, send)
+        return True
+    if n in ('CANCELAR LOTE CUPOM', 'LIMPAR LOTE CUPOM', 'ZERAR LOTE CUPOM'):
+        _, count = execute("DELETE FROM whatsapp_queue WHERE chat_id=? AND coupon_id IS NOT NULL AND status=?",
+                           (chat_id, QUEUED))
+        _set_coupon_batch_state(chat_id, None)
+        _say(send, chat_id, f'🧹 Lote com cupom cancelado. {count} produto(s) removido(s) da fila.')
+        return True
     if re.fullmatch(r'INICIAR (O )?PROGRAMA[ .!]*', n):
         start_batch(chat_id, send)
         return True
@@ -258,23 +472,40 @@ def handle_command(chat_id, body, send):
 
 
 # ---------------------------------------------------------------- processamento
-def start_batch(chat_id, send):
-    """Dispara o processamento em segundo plano. Devolve a thread (ou None)."""
+def start_batch(chat_id, send, coupon_only=False):
+    """Dispara o lote comum ou o lote associado a cupons em segundo plano."""
     with _lock:
         if _state['running']:
             _say(send, chat_id, f'▶️ Já há um lote em andamento ({_state["done"]}/{_state["total"]}). '
-                 'Aguarde terminar; os novos links ficam para o próximo.')
+                 'Aguarde terminar; os novos links ficam para o próximo lote.')
             return None
-        # restos de uma execução interrompida (servidor reiniciado no meio)
-        execute("UPDATE whatsapp_queue SET status=? WHERE chat_id=? AND status=?", (QUEUED, chat_id, RUNNING))
-        rows = query('SELECT * FROM whatsapp_queue WHERE chat_id=? AND status=? ORDER BY id', (chat_id, QUEUED))
+        if coupon_only:
+            active_state = _coupon_batch_state(chat_id)
+            active_coupon_id = active_state.get('coupon_id') if active_state and active_state.get('collecting') else None
+            if active_coupon_id:
+                execute("UPDATE whatsapp_queue SET status=? WHERE chat_id=? AND coupon_id=? AND status=?",
+                        (QUEUED, chat_id, active_coupon_id, RUNNING))
+                rows = query('SELECT * FROM whatsapp_queue WHERE chat_id=? AND coupon_id=? AND status=? ORDER BY id',
+                             (chat_id, active_coupon_id, QUEUED))
+            else:
+                execute("UPDATE whatsapp_queue SET status=? WHERE chat_id=? AND coupon_id IS NOT NULL AND status=?",
+                        (QUEUED, chat_id, RUNNING))
+                rows = query('SELECT * FROM whatsapp_queue WHERE chat_id=? AND coupon_id IS NOT NULL AND status=? ORDER BY id',
+                             (chat_id, QUEUED))
+        else:
+            execute("UPDATE whatsapp_queue SET status=? WHERE chat_id=? AND coupon_id IS NULL AND status=?",
+                    (QUEUED, chat_id, RUNNING))
+            rows = query('SELECT * FROM whatsapp_queue WHERE chat_id=? AND coupon_id IS NULL AND status=? ORDER BY id',
+                         (chat_id, QUEUED))
         if not rows:
-            _say(send, chat_id, '📭 A fila está vazia. Envie links do Mercado Livre e depois *INICIAR PROGRAMA*.')
+            _say(send, chat_id, '📭 Não há produtos na fila. Envie links do Mercado Livre primeiro.')
             return None
         batch_id = (query('SELECT COALESCE(MAX(batch_id),0)+1 n FROM whatsapp_queue')[0]['n'])
         _state.update(running=True, done=0, total=len(rows))
+        if coupon_only:
+            _set_coupon_batch_state(chat_id, None)
     thread = threading.Thread(target=_run_batch, args=(chat_id, batch_id, rows, send), daemon=True,
-                              name='whatsapp-batch')
+                              name='whatsapp-coupon-batch' if coupon_only else 'whatsapp-batch')
     thread.start()
     return thread
 
@@ -289,12 +520,17 @@ def _run_batch(chat_id, batch_id, rows, send):
     cfg = get_config()
     results = []
     try:
-        _say(send, chat_id, f'▶️ *Programa iniciado!* Vou olhar {len(rows)} link(s), um por vez, e mandar cada '
-             f'prévia aqui. Nada será publicado sem a sua aprovação.\n\n{config_text(cfg)}')
+        is_coupon_batch = any(r.get('coupon_id') for r in rows)
+        intro = ('📦 *Lote com cupom iniciado!*' if is_coupon_batch else '▶️ *Programa iniciado!*')
+        _say(send, chat_id, f'{intro} Vou processar {len(rows)} produto(s), um por vez. '
+             f'Os anúncios válidos seguirão para publicação automática, sem aprovação final.\n\n{config_text(cfg)}')
         for i, row in enumerate(rows):
             try:
                 slot = sum(1 for r in results if r['status'] == READY)  # só produtos prontos ocupam horário
-                result = _process_item(chat_id, row, i + 1, len(rows), cfg, batch_id, send, slot)
+                if row.get('coupon_id'):
+                    result = _process_coupon_item(chat_id, row, i + 1, len(rows), cfg, batch_id, send, slot)
+                else:
+                    result = _process_item(chat_id, row, i + 1, len(rows), cfg, batch_id, send, slot)
             except Exception as exc:  # um link com problema não pára o lote
                 logger.exception('Erro ao processar %s', row['url'])
                 note = str(exc)[:300] or exc.__class__.__name__
@@ -322,12 +558,206 @@ def _mark(qid, status, note='', batch_id=None, product_id=None, pub_ids=None):
              datetime.now().isoformat(timespec='seconds'), qid))
 
 
+
 def _process_item(chat_id, row, index, total, cfg, batch_id, send, slot=0):
     qid, url = row['id'], row['url']
     _mark(qid, RUNNING, batch_id=batch_id)
     warnings = []
 
+    existing = query(
+        "SELECT * FROM products WHERE ml_url=? AND status='Ativo' ORDER BY id DESC LIMIT 1",
+        (url,)
+    )
+
+    if existing:
+        pid = existing[0]['id']
+        warnings.append(
+            f'link já cadastrado (produto código {pid}); reaproveitei os dados'
+        )
+    else:
+        data = mercadolivre.fetch_product(url)
+        title = (data.get('title') or '').strip()
+
+        if not title:
+            raise RuntimeError('não consegui ler o título do anúncio')
+
+        found = data.get('images') or []
+        paths = mercadolivre.download_images(found)
+
+        if found and len(paths) < len(found):
+            warnings.append(
+                f'só {len(paths)} de {len(found)} fotos puderam ser baixadas'
+            )
+
+        pid = save_product(dict(
+            title=title,
+            ml_url=url,
+            price=data.get('price') or '',
+            category=data.get('category') or 'Outros',
+            color=data.get('color') or '',
+            sizes=data.get('sizes') or '',
+            description=data.get('description') or '',
+            images=join_images(paths),
+        ))
+
+    p = product(pid)
+
+    if not p.get('price'):
+        warnings.append('sem preço')
+
+    if not (p.get('description') or '').strip():
+        warnings.append('sem descrição')
+
+    photos = [
+        x for x in split_images(p.get('images'))
+        if Path(x).is_file()
+    ]
+
+    head = f'*{index}/{total}* · {(p["title"] or "")[:80]}'
+
+    if not photos:
+        note = f'sem fotos válidas; produto salvo (código {pid})'
+
+        _mark(
+            qid,
+            ATTENTION,
+            note=note,
+            batch_id=batch_id,
+            product_id=pid,
+        )
+
+        _say(
+            send,
+            chat_id,
+            f'⚠️ {head}\nNão encontrei fotos. Produto salvo com o código *{pid}*. '
+            'Adicione fotos em Produtos para gerar os anúncios.'
+        )
+
+        return {
+            'status': ATTENTION,
+            'title': p['title'],
+            'note': note,
+        }
+
+    captions = copywriter.generate_platform_captions(p)
+    selected = {
+        channel: captions[channel]
+        for channel in cfg['channels']
+    }
+
+    all_ids = save_platform_drafts(
+        pid,
+        captions,
+        channels=list(selected),
+    )
+
+    if not all_ids:
+        raise RuntimeError('Nenhum anúncio foi criado para este produto.')
+
+    # Confere todos os anúncios antes de liberar a publicação.
+    marks = ','.join('?' * len(all_ids))
+
+    publication_rows = query(
+        f"SELECT id,status FROM publications WHERE id IN ({marks})",
+        all_ids,
+    )
+
+    status_by_id = {
+        item['id']: item['status']
+        for item in publication_rows
+    }
+
+    if len(status_by_id) != len(all_ids):
+        raise RuntimeError(
+            'Não consegui localizar todas as publicações criadas.'
+        )
+
+    allowed = {
+        'Rascunho',
+        'Agendado',
+        'Aguardando aprovação',
+        'Aprovado',
+    }
+
+    blocked = {
+        pub_id: status_by_id.get(pub_id)
+        for pub_id in all_ids
+        if status_by_id.get(pub_id) not in allowed
+    }
+
+    if blocked:
+        raise RuntimeError(
+            f'Existem publicações com status não elegível: {blocked}'
+        )
+
+    when = _scheduled_for(cfg, slot)
+
+    # Liberação automática somente dos anúncios deste produto.
+    for pub_id in all_ids:
+        _, changed = execute(
+            """
+            UPDATE publications
+            SET status='Aprovado',
+                scheduled_at=?,
+                error=NULL,
+                claimed_at=NULL,
+                approval_sent_at=NULL
+            WHERE id=?
+              AND status IN (
+                  'Rascunho',
+                  'Agendado',
+                  'Aguardando aprovação',
+                  'Aprovado'
+              )
+            """,
+            (when, pub_id),
+        )
+
+        if changed != 1:
+            raise RuntimeError(
+                f'Não consegui liberar a publicação #{pub_id}.'
+            )
+
+    note = '; '.join(warnings)
+
+    # Guarda todos os IDs, inclusive os anúncios que precisam de vídeo.
+    _mark(
+        qid,
+        READY,
+        note=note,
+        batch_id=batch_id,
+        product_id=pid,
+        pub_ids=all_ids,
+    )
+
+    # Não envia prévia para aprovação.
+    # O agendador fará a publicação automaticamente.
+
+    return {
+        'status': READY,
+        'title': p['title'],
+        'pubs': all_ids,
+        'note': note,
+    }
+
+
+
+def _process_coupon_item(chat_id, row, index, total, cfg, batch_id, send, slot=0):
+    """Importa um produto, cria anúncios associados ao cupom e libera os vídeos válidos."""
+    from modules import coupon_ads
+    from modules.db import save_coupon_publication
+    from modules.images import join_images
+    from modules.product_validation import validate_social_product
+
+    qid, url, coupon_id = row['id'], row['url'], row['coupon_id']
+    _mark(qid, RUNNING, batch_id=batch_id)
+    coupon = get_coupon(coupon_id)
+    usable, reason = coupon_ads.coupon_is_usable(coupon)
+    if not usable:
+        raise RuntimeError(reason or 'Cupom indisponível ou vencido.')
+
     existing = query("SELECT * FROM products WHERE ml_url=? AND status='Ativo' ORDER BY id DESC LIMIT 1", (url,))
+    warnings = []
     if existing:
         pid = existing[0]['id']
         warnings.append(f'link já cadastrado (produto código {pid}); reaproveitei os dados')
@@ -340,91 +770,102 @@ def _process_item(chat_id, row, index, total, cfg, batch_id, send, slot=0):
         paths = mercadolivre.download_images(found)
         if found and len(paths) < len(found):
             warnings.append(f'só {len(paths)} de {len(found)} fotos puderam ser baixadas')
-        pid = save_product(dict(
-            title=title, ml_url=url, price=data.get('price') or '', category=data.get('category') or 'Outros',
-            color=data.get('color') or '', sizes=data.get('sizes') or '',
-            description=data.get('description') or '', images=join_images(paths)))
+        pid = save_product(dict(title=title, ml_url=url, price=data.get('price') or '',
+                                category=data.get('category') or 'Outros', color=data.get('color') or '',
+                                sizes=data.get('sizes') or '', description=data.get('description') or '',
+                                images=join_images(paths)))
+
     p = product(pid)
+    errors, _ = validate_social_product(p, BASE, BASE / 'data' / 'images')
+    if errors:
+        raise RuntimeError('Produto não está pronto para anúncio com cupom: ' + '; '.join(errors))
 
-    if not p.get('price'):
-        warnings.append('sem preço')
-    if not (p.get('description') or '').strip():
-        warnings.append('sem descrição')
-    photos = [x for x in split_images(p.get('images')) if Path(x).is_file()]
-    head = f'*{index}/{total}* · {(p["title"] or "")[:80]}'
-    if not photos:
-        note = f'sem fotos válidas; produto salvo (código {pid})'
-        _mark(qid, ATTENTION, note=note, batch_id=batch_id, product_id=pid)
-        _say(send, chat_id, f'⚠️ {head}\nNão encontrei fotos, então não gerei anúncios. Produto salvo com o código *{pid}*: '
-             'adicione fotos em *Produtos* e gere os anúncios no painel.')
-        return {'status': ATTENTION, 'title': p['title'], 'note': note}
+    channels = [ch for ch in cfg['channels'] if ch in coupon_ads.CHANNELS]
+    if not channels:
+        raise RuntimeError('Nenhum canal compatível com anúncios de cupom está selecionado. Use CANAIS 1,2,5 (Facebook, Instagram e YouTube).')
 
-    captions = copywriter.generate_platform_captions(p)
-    selected = {c: captions[c] for c in cfg['channels']}
-    pub_ids = save_platform_drafts(pid, selected)
+    captions, warning = coupon_ads.generate_coupon_captions(p, coupon, channels, mode='ia')
+    if warning:
+        warnings.append(warning)
+    opts_json = json.dumps(coupon_ads.default_video_options(coupon), ensure_ascii=False)
+    pub_ids = []
+    for channel in channels:
+        caption = coupon_ads.ensure_coupon_in_caption(captions.get(channel, ''), coupon, p)
+        pub_id, action = save_coupon_publication(coupon_id, pid, channel, caption, opts_json)
+        if action != 'ignorado':
+            pub_ids.append(pub_id)
+
+    if not pub_ids:
+        raise RuntimeError('Este produto já possui anúncios deste cupom nos canais escolhidos; não dupliquei publicações já enviadas ou publicadas.')
+
+    video_path, video_msg = coupon_ads.generate_group_video(coupon_id, pid)
+    if not coupon_ads.valid_video(video_path):
+        raise RuntimeError('O vídeo do cupom não passou na validação.')
+
     when = _scheduled_for(cfg, slot)
-    ready = []
-    for channel, pub_id in zip(selected, pub_ids):
-        if request_publication_approval(pub_id, when):
-            ready.append((pub_id, channel, selected[channel]))
-    if not ready:
-        raise RuntimeError('os anúncios foram gerados, mas não consegui colocá-los na fila de aprovação')
+    ready_rows = query("SELECT id,media_path,status FROM publications WHERE coupon_id=? AND product_id=? "
+                       "AND status IN ('Rascunho','Agendado','Falha') ORDER BY id", (coupon_id, pid))
+    ready_ids = []
+    for pub in ready_rows:
+        if not coupon_ads.valid_video(pub.get('media_path')):
+            continue
+        _, changed = execute("UPDATE publications SET status='Aprovado',scheduled_at=?,error=NULL,claimed_at=NULL "
+                             "WHERE id=? AND status IN ('Rascunho','Agendado','Falha')",
+                             (when, pub['id']))
+        if changed == 1:
+            ready_ids.append(pub['id'])
+    if not ready_ids:
+        raise RuntimeError('O vídeo foi gerado, mas nenhuma publicação pôde ser liberada.')
 
-    note = '; '.join(warnings)
-    _mark(qid, READY, note=note, batch_id=batch_id, product_id=pid, pub_ids=[r[0] for r in ready])
-    _send_review(chat_id, index, total, p, photos[0], ready, warnings, when, send)
-    return {'status': READY, 'title': p['title'], 'pubs': [r[0] for r in ready], 'note': note}
-
-
-def _send_review(chat_id, index, total, p, photo, ready, warnings, when, send):
-    """Uma prévia por produto: foto com resumo + textos de cada canal com o ID para aprovar."""
-    head = (f'📦 *{index}/{total}* · {(p["title"] or "")[:80]}\n'
-            f'{p.get("price") or "Preço não informado"} · {p.get("category") or "Sem categoria"}')
-    if warnings:
-        head += '\n⚠️ ' + '; '.join(warnings)
-    if when:
-        head += '\n🗓️ Publicação: ' + datetime.fromisoformat(when).strftime('%d/%m/%Y %H:%M')
-    try:
-        waha.send_offer(head[:1000], photo, chat_id=chat_id)
-    except Exception:
-        logger.exception('Não consegui enviar a foto da prévia; seguindo só com texto')
-        _say(send, chat_id, head)
-
-    blocks = [f'*#{pub_id} · {CHANNEL_LABEL.get(ch, ch)}*\n{text}' for pub_id, ch, text in ready]
-    ids = ' '.join(str(r[0]) for r in ready)
-    blocks.append(f'✅ Aprovar este produto: *APROVAR {ids}*\n❌ Reprovar: *REPROVAR {ids}*')
-    chunk = ''
-    for block in blocks:
-        if chunk and len(chunk) + len(block) > 3500:
-            _say(send, chat_id, chunk)
-            chunk = ''
-        chunk += ('\n\n──────────\n\n' if chunk else '') + block
-    if chunk:
-        _say(send, chat_id, chunk)
+    note = '; '.join(warnings + [video_msg])
+    _mark(qid, READY, note=note, batch_id=batch_id, product_id=pid, pub_ids=ready_ids)
+    _say(send, chat_id, f'✅ *{index}/{total}* · {p["title"][:75]}\n'
+         f'Cupom: {coupon.get("code") or coupon.get("external_id") or coupon_id} · '
+         f'{len(ready_ids)} anúncio(s) liberado(s): {_fmt_ids(ready_ids)}\n'
+         f'Vídeo: pronto. {warning or ""}')
+    return {'status': READY, 'title': p['title'], 'pubs': ready_ids, 'note': note}
 
 
 def _final_summary(batch_id, results):
     ready = [r for r in results if r['status'] == READY]
     attention = [r for r in results if r['status'] == ATTENTION]
     failed = [r for r in results if r['status'] == FAILED]
+
     ids = sorted(i for r in ready for i in r['pubs'])
-    lines = ['🏁 *Lote concluído!*', '',
-             f'✅ Prontos para aprovar: *{len(ready)}* produto(s), *{len(ids)}* anúncio(s)']
+
+    lines = [
+        '🏁 *Lote concluído!*',
+        '',
+        f'✅ Encaminhados para publicação automática: '
+        f'*{len(ready)} produto(s), {len(ids)} anúncio(s)*',
+    ]
+
     if attention:
         lines.append(f'⚠️ Precisam de atenção: *{len(attention)}*')
-        lines += [f'   • {r["title"][:50]}: {r["note"]}' for r in attention[:10]]
+        lines += [
+            f'   • {r["title"][:50]}: {r["note"]}'
+            for r in attention[:10]
+        ]
+
     if failed:
-        lines.append(f'❌ Falharam: *{len(failed)}* (envie o link de novo para tentar outra vez)')
-        lines += [f'   • {r["title"][:50]}: {r["note"][:120]}' for r in failed[:10]]
+        lines.append(f'❌ Falharam: *{len(failed)}*')
+        lines += [
+            f'   • {r["title"][:50]}: {r["note"][:120]}'
+            for r in failed[:10]
+        ]
+
     if ids:
-        lines += ['', '*Aprovação em massa:*',
-                  '✅ *APROVAR TUDO*',
-                  (f'✅ *APROVAR TUDO MENOS {ids[0]} {ids[1]}* (aprova o resto)' if len(ids) > 1
-                   else f'✅ *APROVAR {ids[0]}*'),
-                  f'✅ *APROVAR {ids[0]}-{ids[-1]}* (um intervalo)' if len(ids) > 1 else '',
-                  f'❌ *REPROVAR {ids[0]}* · *REPROVAR TUDO*',
-                  '', 'Anúncios do lote: ' + _fmt_ids(ids)]
-    lines = [x for i, x in enumerate(lines) if x != '' or (i > 0 and lines[i - 1] != '')]
+        lines += [
+            '',
+            '📌 Anúncios liberados:',
+            _fmt_ids(ids),
+            '',
+            'As publicações serão enviadas automaticamente '
+            'conforme os horários configurados.',
+            'Os anúncios com vídeo serão publicados assim que '
+            'o MP4 estiver pronto.',
+        ]
+
     return '\n'.join(lines)
 
 
@@ -486,6 +927,8 @@ def _decide_one(chat_id, action, pub_id, send):
     elif action == 'REPROVAR':
         _say(send, chat_id, f'❌ Publicação #{pub_id} reprovada. Ela não será publicada.' if reject_publication(pub_id)
              else f'Não foi possível reprovar a publicação #{pub_id}.')
+    elif coupon_block_reason(pub_id):
+        _say(send, chat_id, f'⚠️ Não aprovei a publicação #{pub_id}: {coupon_block_reason(pub_id)}')
     elif not approve_publication(pub_id):
         _say(send, chat_id, f'Não foi possível aprovar a publicação #{pub_id}.')
     elif action == 'APROVAR':
@@ -510,6 +953,8 @@ def _decide_many(chat_id, action, ids, send):
             skipped.append(f'#{pub_id} (não existe)')
         elif pub['status'] != 'Aguardando aprovação':
             skipped.append(f'#{pub_id} ({pub["status"]})')
+        elif action != 'REPROVAR' and coupon_block_reason(pub_id):
+            skipped.append(f'#{pub_id} ({coupon_block_reason(pub_id)})')
         elif (reject_publication(pub_id) if action == 'REPROVAR' else approve_publication(pub_id)):
             done.append(pub_id)
         else:

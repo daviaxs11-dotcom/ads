@@ -77,10 +77,11 @@ start streamlit "$PY" -m streamlit run app.py --server.port "$PORT" --server.hea
 if [ "${PUBLIC_IMAGES:-1}" = "1" ]; then
   echo
   echo "== Imagens públicas / Cloudflare Tunnel =="
-  "$ROOT/controle_portas.sh" iniciar-tunel || {
-    fail "Falha ao iniciar o servidor de imagens ou o Cloudflare Tunnel."
-    exit 1
-  }
+  if ! "$ROOT/controle_portas.sh" iniciar-tunel; then
+    echo "AVISO: Cloudflare Tunnel ou imagem pública indisponível no momento."
+    echo "O painel e os demais serviços continuarão funcionando."
+    echo "Verifique logs/cloudflared.log e tente iniciar o túnel novamente."
+  fi
 fi
 
 

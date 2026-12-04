@@ -1,6 +1,5 @@
 """Publicação no Facebook Pages e Instagram Professional via Meta Graph API."""
 import hashlib
-import mimetypes
 import shutil
 from pathlib import Path
 from urllib.parse import quote
@@ -9,17 +8,32 @@ import requests
 import time
 
 from modules.db import setting, secret
+from modules.integrations import get_integration
 from modules.db import BASE
 
 TIMEOUT = 90
 
 
+def _config():
+    return get_integration("Meta", 1) or {}
+
+
 def _token():
-    return secret('META_PAGE_TOKEN') or setting('meta_page_token')
+    cfg = _config()
+    return (cfg.get("meta_access_token") or secret('META_PAGE_TOKEN') or setting('meta_page_token') or '').strip()
+
+
+def _page_id():
+    return (_config().get("meta_page_id") or setting('meta_page_id') or '').strip()
+
+
+def _instagram_id():
+    return (_config().get("instagram_user_id") or setting('meta_ig_user_id') or '').strip()
 
 
 def _version():
-    return (setting('meta_graph_version', 'v27.0') or 'v27.0').strip('/')
+    cfg = _config()
+    return (cfg.get("graph_version") or setting('meta_graph_version', 'v27.0') or 'v27.0').strip('/')
 
 
 def _check(response):
@@ -73,7 +87,7 @@ def _wait_for_media(creation_id, token, max_wait=180):
 
 def test_connection():
     token = _token()
-    page_id = setting('meta_page_id')
+    page_id = _page_id()
     if not token or not page_id:
         raise RuntimeError('Informe o token de Página e o ID da Página.')
     url = f'https://graph.facebook.com/{_version()}/{page_id}'
@@ -107,7 +121,7 @@ def _public_image_url(image_path, product_id):
 
 def publish_instagram(caption, image_paths, product_id=None):
     token = _token()
-    ig_id = setting('meta_ig_user_id')
+    ig_id = _instagram_id()
     if not token or not ig_id:
         raise RuntimeError('Configure o token Meta e o ID da conta profissional do Instagram.')
     images = [Path(x) for x in image_paths if x and Path(x).is_file()][:10]
@@ -146,7 +160,7 @@ def publish_instagram(caption, image_paths, product_id=None):
 def publish_page_video(caption, video_path):
     """Publica um MP4 na Página do Facebook (upload multipart direto)."""
     token = _token()
-    page_id = setting('meta_page_id')
+    page_id = _page_id()
     if not token or not page_id:
         raise RuntimeError('Configure o token de Página e o ID da Página em Configurações > Meta.')
     path = Path(video_path)
@@ -163,7 +177,7 @@ def publish_page_video(caption, video_path):
 def publish_instagram_reel(caption, video_path, product_id=None):
     """Publica um MP4 como Reel. A Meta precisa buscar o vídeo por URL pública HTTPS."""
     token = _token()
-    ig_id = setting('meta_ig_user_id')
+    ig_id = _instagram_id()
     if not token or not ig_id:
         raise RuntimeError('Configure o token Meta e o ID da conta profissional do Instagram.')
     video_url = _public_image_url(video_path, product_id or 0)

@@ -8,6 +8,7 @@ from modules.db import (
 )
 from modules.images import split_images
 from modules.video_generator import generate_product_video
+from modules.music_library import select_music
 from modules.video_templates import list_templates, recommend_template
 from modules.music_recommender import recommend_music
 from modules.copywriter import generate_platform_captions
@@ -224,9 +225,9 @@ if recommendations:
             st.caption(f"Biblioteca: {rec['library']}")
             st.caption(rec["license_note"])
 
-    st.warning(
-        "A recomendação não confirma a licença de uma faixa. "
-        "A música não será adicionada automaticamente ao MP4."
+    st.info(
+        "Ao gerar o vídeo, o sistema selecionará automaticamente uma "
+        "faixa da biblioteca local e incorporará o áudio ao MP4."
     )
 
     st.markdown(
@@ -244,12 +245,21 @@ if st.button(
     disabled=not photos,
 ):
     try:
-        with st.spinner("Renderizando vídeo localmente..."):
+        recs = st.session_state.get(music_key)
+        if not recs:
+            with st.spinner("A IA está recomendando o estilo musical..."):
+                recs = recommend_music(p, duration=duration, goal=goal)
+                st.session_state[music_key] = recs
+
+        music = select_music(recs, selected_channels or VIDEO_CHANNELS)
+
+        with st.spinner(f"Gerando vídeo e incorporando {music['name']}..."):
             output = generate_product_video(
                 product=p,
                 caption=caption,
                 duration=duration,
                 template_id=selected_template,
+                music_path=music["path"],
             )
 
         output_path = Path(output).resolve()
@@ -264,8 +274,10 @@ if st.button(
             "duration": duration,
             "template": selected_template,
             "caption": caption,
+            "music_name": music["name"],
+            "music_path": music["path"],
         }
-        st.success("Vídeo gerado com sucesso!")
+        st.success(f"Vídeo gerado com a música: {music['name']}")
 
     except Exception as exc:
         st.error(f"Não foi possível gerar o vídeo: {exc}")
@@ -287,6 +299,8 @@ if generated and generated.get("product_id") == p["id"]:
         f"Duração: {generated['duration']} segundos · "
         f"Modelo: {labels.get(generated['template'], generated['template'])}"
     )
+    if generated.get("music_name"):
+        st.caption(f"🎵 Música incorporada: {generated['music_name']}")
 
     st.download_button(
         "⬇️ Baixar vídeo MP4",

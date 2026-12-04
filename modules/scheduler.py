@@ -1,14 +1,15 @@
-"""Agendador seguro: só publica itens aprovados explicitamente."""
+"""Agendador: publica itens liberados após validação."""
 import logging
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from modules.db import (
-    claim_publication, publications, publication_for_approval, product,
-    update_publication, release_stale, setting,
+    claim_publication, coupon_block_reason, publications, publication_for_approval, product,
+    update_publication, release_stale, setting, set_setting,
 )
 from modules.images import platform_images
+from modules.product_validation import validate_social_product
 
 logger = logging.getLogger("vitrine_scheduler")
 PAGE = "Página do Facebook"
@@ -21,9 +22,24 @@ def publish_item(publication_id):
     if not row:
         return False, "Publicação não encontrada."
     if row["status"] != "Aprovado":
-        return False, "A publicação precisa estar aprovada pelo WhatsApp antes de ser publicada."
+        return False, "A publicação ainda não está liberada para envio."
     if row["channel"] not in (PAGE, "Facebook", "Instagram", "stores", "YouTube"):
         return False, "Este canal permanece em fluxo assistido; use o texto e as imagens disponíveis na fila."
+
+    coupon_reason = coupon_block_reason(publication_id)
+    if coupon_reason:
+        update_publication(publication_id, "Falha", error=coupon_reason)
+        return False, f"Publicação #{publication_id} bloqueada: {coupon_reason}"
+
+    p = product(row["product_id"]) or {}
+    errors, _ = validate_social_product(
+        p,
+        Path(__file__).resolve().parents[1],
+        Path(__file__).resolve().parents[1] / "data" / "images",
+    )
+    if errors:
+        return False, "Cadastro do produto inválido; publicação bloqueada: " + "; ".join(errors)
+
     video_required = row["channel"] == "YouTube" or row.get("media_type") == "video"
     if video_required:
         candidate = Path(row.get("media_path") or "").expanduser()
@@ -38,7 +54,6 @@ def publish_item(publication_id):
     if not claim_publication(publication_id, row["channel"]):
         return False, "A publicação não está mais disponível para envio."
     try:
-        p = product(row["product_id"]) or {}
         photos = platform_images(p, row["channel"])
         video = row.get("media_path") if row.get("media_type") == "video" else None
         has_video = bool(video) and Path(video).is_file() and Path(video).suffix.lower() == '.mp4' and Path(video).stat().st_size > 0
@@ -84,18 +99,56 @@ def publish_item(publication_id):
         update_publication(publication_id, "Publicado", external_id=ext_id)
         return True, f"Publicação #{publication_id} enviada com sucesso."
     except Exception as exc:
+        if row["channel"] == "YouTube":
+            from modules.youtube import UPLOAD_LIMIT_HOURS, UPLOAD_LIMIT_MESSAGE, is_upload_limit_error
+            if is_upload_limit_error(exc):
+                # limite temporário do canal: mantém aprovado e pausa os envios ao YouTube
+                _block_youtube(UPLOAD_LIMIT_HOURS)
+                update_publication(publication_id, "Aprovado", error=UPLOAD_LIMIT_MESSAGE)
+                return False, f"YouTube em limite de envios; #{publication_id} será reenviado automaticamente."
         update_publication(publication_id, "Falha", error=str(exc))
         return False, f"Falha ao publicar #{publication_id}: {exc}"
 
 
+def _youtube_blocked_until():
+    try:
+        value = setting("youtube_blocked_until", "")
+        return datetime.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
+def _block_youtube(hours):
+    """Pausa os envios ao YouTube e avisa no WhatsApp uma única vez por bloqueio."""
+    now = datetime.now()
+    already = _youtube_blocked_until()
+    until = now + timedelta(hours=hours)
+    set_setting("youtube_blocked_until", until.isoformat(timespec="minutes"))
+    if already and already > now:
+        return
+    try:
+        from modules import waha
+        from modules.approval import approval_chat
+        chat = approval_chat()
+        if chat:
+            waha.send_text(chat, f"⏸️ O YouTube atingiu o limite de envios do canal. Pausei os vídeos do YouTube "
+                                 f"e tento de novo após {until.strftime('%d/%m %H:%M')}. Facebook e Instagram seguem normais.")
+    except Exception:
+        logger.exception("Não consegui avisar sobre o limite do YouTube")
+
+
 def process_due():
-    """Publica tudo que está aprovado e com horário vencido. Devolve quantos itens foram tentados."""
+    """Publica os itens liberados com horário vencido."""
     release_stale()
     now = datetime.now()
     tried = 0
     for row in publications(limit=500):
         if row["status"] != "Aprovado" or row["channel"] not in (PAGE, "Facebook", "Instagram", "stores", "YouTube"):
             continue
+        if row["channel"] == "YouTube":
+            blocked = _youtube_blocked_until()
+            if blocked and blocked > now:
+                continue
         scheduled = row.get("scheduled_at")
         if scheduled:
             try:

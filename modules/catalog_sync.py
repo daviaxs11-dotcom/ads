@@ -8,6 +8,9 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlparse
+
+from modules.product_validation import valid_price
 
 BASE = Path(__file__).resolve().parents[1]
 DATA = BASE / "data"
@@ -114,20 +117,64 @@ def _run_command(command, description, timeout=600):
 
 def _validate_catalog():
     catalog_file = BASE / "catalog_site" / "products.json"
+    catalog_dir = BASE / "catalog_site"
+    images_dir = (catalog_dir / "images").resolve()
 
     if not catalog_file.is_file():
         raise RuntimeError("products.json não foi gerado.")
 
-    catalog = json.loads(catalog_file.read_text(encoding="utf-8"))
+    try:
+        catalog = json.loads(catalog_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Não foi possível ler products.json: {exc}") from exc
+
     if not isinstance(catalog, list):
         raise RuntimeError("products.json não contém uma lista de produtos.")
 
-    allowed = {".jpg", ".jpeg", ".png", ".webp"}
+    if not catalog:
+        raise RuntimeError(
+            "Catálogo vazio. Deploy bloqueado; site publicado será preservado."
+        )
 
-    for item in catalog:
-        image = item.get("image") or ""
+    allowed = {".jpg", ".jpeg", ".png", ".webp"}
+    ids = set()
+
+    for index, item in enumerate(catalog, start=1):
+        if not isinstance(item, dict):
+            raise RuntimeError(f"Produto na posição {index} não é um objeto válido.")
+
+        product_id = item.get("id")
+        if product_id is None or str(product_id).strip() == "":
+            raise RuntimeError(f"Produto na posição {index} sem ID.")
+
+        if product_id in ids:
+            raise RuntimeError(f"ID de produto duplicado: {product_id}")
+        ids.add(product_id)
+
+        title = str(item.get("title") or "").strip()
+        if len(title) < 3:
+            raise RuntimeError(f"Produto #{product_id} sem título válido.")
+
+        lowered = title.lower()
+        blocked = (
+            "por segurança, complete esta etapa",
+            "estamos realizando uma verificação de segurança",
+            "verificação de segurança",
+        )
+        if any(term in lowered for term in blocked):
+            raise RuntimeError(f"Produto #{product_id} contém título de bloqueio.")
+
+        if not valid_price(item.get("price")):
+            raise RuntimeError(f"Produto #{product_id} sem preço válido.")
+
+        url = str(item.get("url") or "").strip()
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise RuntimeError(f"Produto #{product_id} sem link válido.")
+
+        image = str(item.get("image") or "").strip()
         if not image:
-            continue
+            raise RuntimeError(f"Produto #{product_id} sem foto. Deploy bloqueado.")
 
         relative = Path(image)
         if relative.is_absolute() or ".." in relative.parts:
@@ -136,16 +183,19 @@ def _validate_catalog():
         if relative.suffix.lower() not in allowed:
             raise RuntimeError(f"Formato não permitido no catálogo: {image}")
 
-        image_file = BASE / "catalog_site" / relative
-        if not image_file.is_file():
-            raise RuntimeError(f"Foto não encontrada: {image}")
+        image_file = (catalog_dir / relative).resolve()
+        try:
+            image_file.relative_to(images_dir)
+        except ValueError:
+            raise RuntimeError(f"Foto fora da pasta permitida: {image}")
+
+        if not image_file.is_file() or image_file.stat().st_size == 0:
+            raise RuntimeError(f"Foto ausente ou vazia: {image}")
 
     logger.info(
-        "Catálogo validado: %s produtos; %s com foto.",
+        "Catálogo validado com sucesso: %s produtos, todos com foto.",
         len(catalog),
-        sum(bool(item.get("image")) for item in catalog),
     )
-
 
 def _sync_once():
     _run_command(

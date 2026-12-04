@@ -34,63 +34,66 @@ def _product_context(product):
 
 
 def _fallback_platform_captions(product, include_price=True, hashtags=True):
-    """Cria anúncios usando os dados cadastrados, preservando integralmente a descrição do ML."""
+    """Gera anúncios comerciais sem inventar características."""
     title = (product.get('title') or 'Confira este produto').strip()
     description = (product.get('description') or '').strip()
     if not description:
-        description = 'Confira os detalhes do produto e entre em contato para mais informações.'
+        description = 'Entre em contato para conhecer os detalhes deste produto.'
 
+    category = (product.get('category') or '').strip()
     details = []
+
     if product.get('color'):
         details.append('Cor: ' + str(product['color']).strip())
     if product.get('sizes'):
-        details.append('Variações: ' + str(product['sizes']).strip())
+        details.append('Tamanhos e variações: ' + str(product['sizes']).strip())
     if include_price and product.get('price'):
         details.append('Preço: ' + str(product['price']).strip())
-    if product.get('ml_url'):
-        details.append('Veja o anúncio original: ' + str(product['ml_url']).strip())
+
+    link = (product.get('ml_url') or '').strip()
 
     tags = []
     if hashtags:
-        category = (product.get('category') or '').strip()
-        if category and category.lower() != 'outros':
-            safe = ''.join(w.capitalize() for w in re.findall(r'\w+', category))
-            if safe:
-                tags.append('#' + safe)
-        tags.extend(['#Oferta', '#Achadinhos'])
+        words = re.findall(r'\w+', f'{category} {title}', flags=re.UNICODE)
+        seen = set()
+        for word in words:
+            normalized = word.lower()
+            if len(normalized) < 4 or normalized in seen:
+                continue
+            seen.add(normalized)
+            tags.append('#' + word.capitalize())
+            if len(tags) >= 5:
+                break
+        tags.extend(['#ComprarOnline', '#Oferta'])
 
-    extra_parts = []
-    if details:
-        extra_parts.append('\n'.join(details))
-    if tags:
-        extra_parts.append(' '.join(tags))
-    extra = '\n\n'.join(extra_parts)
+    captions = {
+        'Facebook': (
+            f'🛍️ {title}\n\n{description}\n\n'
+            f'Confira os detalhes e veja se este produto atende ao que você procura.'
+        ),
+        'Instagram': (
+            f'✨ {title}\n\n{description}\n\n'
+            'Gostou? Confira os detalhes do produto!'
+        ),
+        'YouTube': (
+            f'{title}\n\n{description}\n\n'
+            'Confira os detalhes deste produto e acesse o anúncio para saber mais.'
+        ),
+    }
 
-    intros = {
-        'Facebook': f'🛍️ {title}\n\n',
-        'Instagram': f'✨ {title}\n\n',
-        'TikTok': f'🔥 {title}\n\n',
-        'stores': f'🛒 {title}\n\n',
-        'YouTube': f'{title}\n\n',
-    }
-    calls = {
-        'Facebook': 'Gostou? Acesse o link e confira os detalhes.',
-        'Instagram': 'Confira os detalhes e aproveite!',
-        'TikTok': 'Confira o produto pelo link!',
-        'stores': 'Responda esta mensagem para saber mais.',
-        'YouTube': f'Confira o produto e seus detalhes: {title}.',
-    }
-    captions = {}
     for channel in PLATFORMS:
-        sections = [intros[channel] + description, calls[channel]]
-        if extra:
-            sections.append(extra)
-        captions[channel] = '\n\n'.join(sections).strip()
+        if details:
+            captions[channel] += '\n\n' + '\n'.join(details)
+        if link:
+            captions[channel] += '\n\nConfira o produto: ' + link
+        if tags and channel in ('Instagram', 'YouTube'):
+            captions[channel] += '\n\n' + ' '.join(tags)
+
     return captions
 
 
 def generate_platform_captions(product, include_price=True, hashtags=True):
-    """Gera cinco textos com Gemini; se falhar, usa a descrição original do Mercado Livre."""
+    """Gera textos comerciais para Facebook, Instagram e YouTube."""
     def fallback(reason):
         logger.warning('Gemini indisponível; usando descrição original do produto como fallback: %s', reason)
         return _fallback_platform_captions(product, include_price, hashtags)
@@ -104,25 +107,71 @@ def generate_platform_captions(product, include_price=True, hashtags=True):
         f'Preço: {"incluir quando informado" if include_price else "não mencionar"}. '
         f'Hashtags: {"usar quando fizer sentido" if hashtags else "não usar"}.'
     )
-    prompt = f'''Você é um copywriter especialista em comércio eletrônico e marketing de produtos no Brasil, capaz de adaptar o tom ao tipo de produto (moda, eletrônicos, casa, beleza, esporte, alimentos, serviços etc.).
-Crie três anúncios diferentes para o mesmo produto, em português brasileiro, para Facebook, Instagram e YouTube.
+    prompt = f'''Você é um estrategista de marketing de performance e copywriter especializado em comércio eletrônico no Brasil.
 
-DADOS DO PRODUTO (use a descrição do Mercado Livre como base principal, complemente com os outros campos e use somente fatos fornecidos; não invente material, composição, especificações técnicas, medidas, voltagem, compatibilidade, estoque, desconto, frete, garantia ou benefícios não informados):
+Seu objetivo é atrair pessoas com intenção real de comprar o produto, não apenas pessoas que interagem por curiosidade.
+
+ANALISE O PRODUTO ANTES DE ESCREVER:
+1. Identifique o produto e sua categoria.
+2. Identifique o perfil provável de comprador usando somente informações disponíveis.
+3. Identifique necessidades, desejos e ocasiões de uso comprovadamente relacionados ao produto.
+4. Identifique como consumidores brasileiros pesquisariam esse produto quando desejam comprá-lo.
+5. Selecione palavras-chave específicas e expressões de intenção de compra.
+
+DADOS DO PRODUTO:
 {facts}
 
-REGRAS GERAIS:
-- Seja persuasivo, natural, claro e comercial, sem promessas falsas ou urgência inventada.
-- Não invente informações. Se faltar um dado, simplesmente não o mencione.
-- Não chame a plataforma stores de WhatsApp no texto ou nos títulos.
-- {preferences}
+PALAVRAS-CHAVE:
+- Priorize o nome do produto e termos específicos de sua categoria.
+- Use expressões de intenção comercial, como comprar, preço, modelo, tamanho e cor, quando forem relevantes.
+- Considere sinônimos e pesquisas de cauda longa.
+- Utilize termos relacionados à finalidade e ao uso real do produto.
+- Evite palavras genéricas que atraiam visitantes sem interesse naquele produto.
+- Distribua as palavras-chave naturalmente, sem repetições artificiais.
+- Não utilize palavras-chave que não correspondam ao produto.
 
-REGRAS POR PLATAFORMA:
-- Facebook: texto de venda um pouco mais completo, benefícios comprovados, preço (se permitido) e chamada para ação.
-- Instagram: legenda envolvente, visual, emojis moderados e hashtags relevantes.
-- YouTube: crie um título chamativo e uma descrição própria para vídeo, com palavras-chave naturais, chamada para ação e hashtags quando apropriado.
+REGRAS DE CONFIABILIDADE:
+- A descrição do Mercado Livre é a principal referência, complementada pelos demais campos.
+- Utilize somente informações fornecidas.
+- Não invente material, composição, especificações, medidas, voltagem, compatibilidade, estoque, descontos, frete, garantia ou benefícios.
+- Não invente avaliações, depoimentos, escassez, urgência ou promoções.
+- Não presuma características pessoais do comprador sem evidência.
+- Não mencione informações ausentes.
+
+OBJETIVO COMERCIAL:
+- Deixar claro o que está sendo vendido logo no início.
+- Destacar características e vantagens comprovadas.
+- Atrair consumidores que procuram aquele tipo específico de produto.
+- Explicar por que vale a pena conferir o produto.
+- Encerrar com chamada para ação objetiva, incentivando a consulta dos detalhes e a compra.
+- Priorizar intenção de compra e relevância, não curtidas ou comentários.
+
+FACEBOOK:
+- Crie um anúncio comercial claro e convincente.
+- Comece pelo nome do produto ou por uma necessidade relacionada a ele.
+- Utilize palavras-chave específicas naturalmente.
+- Apresente características e benefícios comprovados.
+- Inclua o preço quando permitido e informado.
+- Termine incentivando o acesso ao produto.
+
+INSTAGRAM:
+- Crie uma legenda envolvente, objetiva e fácil de ler.
+- Utilize o nome do produto e termos de pesquisa relevantes logo no início.
+- Use emojis moderadamente.
+- Utilize hashtags específicas do produto e da categoria, sem excesso.
+- Incentive a consulta dos detalhes e o acesso ao produto.
+
+YOUTUBE:
+- Crie um título descritivo e pesquisável, com o nome do produto.
+- Evite títulos vagos e sensacionalistas.
+- Crie uma descrição própria para vídeo com palavras-chave relevantes.
+- Inclua chamada para ação e hashtags específicas quando pertinentes.
+
+PREFERÊNCIAS:
+{preferences}
 
 Responda SOMENTE com JSON válido, sem markdown, exatamente neste formato:
-{{"Facebook":"...","Instagram":"...","YouTube":"..."}}'''
+{{"Facebook":"texto do anúncio","Instagram":"texto do anúncio","YouTube":"título e descrição do vídeo"}}'''
 
     parts = [{'text': prompt}]
     for path in split_images(product.get('images'))[:4]:
@@ -142,7 +191,7 @@ Responda SOMENTE com JSON válido, sem markdown, exatamente neste formato:
             json={
                 'contents': [{'parts': parts}],
                 'generationConfig': {
-                    'temperature': 0.8,
+                    'temperature': 0.5,
                     'responseMimeType': 'application/json',
                 },
             },

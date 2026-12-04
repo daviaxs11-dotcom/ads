@@ -1,7 +1,6 @@
 import json
 import shutil
 from pathlib import Path
-from urllib.parse import urlparse
 import sys
 
 BASE = Path(__file__).resolve().parents[1]
@@ -10,6 +9,8 @@ if str(BASE) not in sys.path:
 
 from modules.db import query
 from modules.images import split_images
+from modules.product_validation import validate_catalog_product
+
 OUTPUT = BASE / "catalog_site"
 IMG_DIR = (BASE / "data" / "images").resolve()
 PUBLIC_IMAGES = OUTPUT / "images"
@@ -18,74 +19,70 @@ OUTPUT.mkdir(exist_ok=True)
 PUBLIC_IMAGES.mkdir(parents=True, exist_ok=True)
 
 products = query("""
-    SELECT id, title, price, ml_url, images, category
+    SELECT id, title, price, ml_url, description, images, category, status
     FROM products
-    WHERE status = 'Ativo'
     ORDER BY id DESC
 """)
 
 catalog = []
 copied = set()
-skipped_no_link = 0
+skipped = []
 
 for product in products:
-    url = (product.get("ml_url") or "").strip()
-    parsed = urlparse(url)
+    product["image_paths"] = split_images(product.get("images"))
 
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        skipped_no_link += 1
+    errors, photos = validate_catalog_product(
+        product,
+        BASE,
+        IMG_DIR,
+    )
+
+    if errors:
+        skipped.append((product["id"], errors))
         continue
 
-    photo_url = ""
+    source = photos[0]
+    filename = f"{product['id']}_{source.name}"
+    destination = PUBLIC_IMAGES / filename
 
-    for raw in split_images(product.get("images")):
-        try:
-            source = Path(raw).expanduser()
-            if not source.is_absolute():
-                source = BASE / source  # caminhos relativos valem a partir da raiz do projeto, não do cwd
-            source = source.resolve()
-            source.relative_to(IMG_DIR)
-
-            # O catálogo público aceita somente fotografias.
-            if source.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
-                continue
-
-            if not source.is_file():
-                continue
-
-            filename = f"{product['id']}_{source.name}"
-            destination = PUBLIC_IMAGES / filename
-
-            if filename not in copied:
-                shutil.copy2(source, destination)
-                copied.add(filename)
-
-            photo_url = f"images/{filename}"
-            break
-        except (ValueError, OSError):
-            continue
+    if filename not in copied:
+        shutil.copy2(source, destination)
+        copied.add(filename)
 
     catalog.append({
         "id": product["id"],
-        "title": product.get("title") or "Produto KedaStore",
-        "price": product.get("price") or "",
-        "url": url,
-        "image": photo_url,
+        "title": product["title"].strip(),
+        "price": str(product["price"]).strip(),
+        "url": product["ml_url"].strip(),
+        "image": f"images/{filename}",
         "category": product.get("category") or "",
     })
 
-# remove fotos de produtos que saíram do catálogo (arquivados/sem link)
+# Não substituir o catálogo atual por uma lista vazia.
+if not catalog:
+    raise SystemExit(
+        "ERRO: nenhum produto válido. Catálogo anterior preservado; deploy cancelado."
+    )
+
+# Remove imagens antigas que não pertencem mais a produtos válidos.
 for old in PUBLIC_IMAGES.iterdir():
     if old.is_file() and old.name not in copied:
         old.unlink()
 
-_tmp = OUTPUT / "products.json.tmp"
-_tmp.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
-_tmp.replace(OUTPUT / "products.json")  # escrita atômica: o site nunca lê JSON pela metade
+# Escrita atômica: o site nunca lê um JSON pela metade.
+temporary = OUTPUT / "products.json.tmp"
+temporary.write_text(
+    json.dumps(catalog, ensure_ascii=False, indent=2),
+    encoding="utf-8",
+)
+temporary.replace(OUTPUT / "products.json")
 
-
-print("Catálogo gerado em:", OUTPUT)
-print("Produtos exportados:", len(catalog))
+print("Catálogo local gerado:", OUTPUT)
+print("Produtos aprovados para o site:", len(catalog))
 print("Fotos copiadas:", len(copied))
-print("Produtos sem foto:", sum(not p["image"] for p in catalog))
-print("Produtos ignorados por não terem link http(s):", skipped_no_link)
+print("Produtos bloqueados:", len(skipped))
+
+for pid, errors in skipped:
+    print(f"  Produto #{pid}: {'; '.join(errors)}")
+
+print("Deploy automático não executado.")

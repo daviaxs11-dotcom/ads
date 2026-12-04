@@ -149,6 +149,23 @@ def youtube_connection():
         return None
 
 
+UPLOAD_LIMIT_HOURS = 12
+UPLOAD_LIMIT_MESSAGE = (
+    "O YouTube bloqueou novos envios: o canal atingiu o limite de vídeos que pode enviar "
+    "(uploadLimitExceeded). O limite costuma liberar em até 24 horas; verificar o canal por "
+    "telefone em youtube.com/verify aumenta esse limite. O vídeo continua aprovado e será "
+    "reenviado automaticamente."
+)
+
+
+def is_upload_limit_error(exc):
+    """True quando o erro da API é o limite de envios do canal (e não cota da API nem token)."""
+    raw = getattr(exc, "content", b"")
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "ignore")
+    return "uploadLimitExceeded" in f"{exc} {raw}"
+
+
 def publish_youtube_video(video_path, title, description):
     """Envia um MP4 ao canal YouTube após a aprovação registrada no banco."""
     from googleapiclient.discovery import build

@@ -110,6 +110,7 @@ def generate_remotion_product_video(
     duration=20,
     output=None,
     template_id="remotion_editorial",
+    coupon=None,
 ):
     """Gera MP4 vertical usando fotos e dados locais do produto."""
     if template_id not in REMOTION_TEMPLATE_IDS:
@@ -178,15 +179,24 @@ def generate_remotion_product_video(
         props = {
             "templateId": template_id,
             "brand": "KEDASTORE",
-            "title": _clean_text(product.get("title"), 58)
+            "title": _clean_text(product.get("title"), 105)
                 or "Confira este produto",
             "description": _clean_text(
-                caption or product.get("description"), 140
+                caption or product.get("description"), 105
             ),
             "price": _clean_text(product.get("price"), 45),
             "oldPrice": _clean_text(old_price, 35),
             "badge": BADGES[template_id],
             "cta": "COMPRE AGORA",
+            "couponLabel": (
+                "RESGATE PELO LINK"
+                if coupon and coupon.get("link_only")
+                else f"CÓDIGO: {coupon.get('code')}"
+                if coupon and coupon.get("code")
+                else ""
+            ),
+            "couponOff": coupon.get("off", "") if coupon else "",
+            "couponNote": coupon.get("note", "") if coupon else "",
             "images": image_names,
             "durationSeconds": duration,
         }
