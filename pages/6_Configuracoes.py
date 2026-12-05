@@ -372,6 +372,31 @@ with youtube_tab:
                     st.error(f"Falha ao desconectar YouTube {slot}: {exc}")
 
 st.divider()
+st.header("Link na Bio — destaque nos anúncios")
+st.caption("O destaque entra no topo da legenda de todos os anúncios na hora do envio, valendo para as 10 integrações "
+           "(Meta 1-5 e YouTube 1-5). Anúncios já aprovados ou agendados também recebem.")
+from modules import bio_link
+with st.form("bio_link_form"):
+    bio_on = st.checkbox("Adicionar “Link na Bio” em destaque", value=bio_link.enabled())
+    bio_text = st.text_area("Texto do destaque", bio_link.block_text(), height=90)
+    bio_channels = st.multiselect(
+        "Canais que recebem o destaque",
+        ["Instagram", "Facebook", "Página do Facebook", "YouTube", "stores"],
+        default=[c for c in bio_link.channels() if c in
+                 ("Instagram", "Facebook", "Página do Facebook", "YouTube", "stores")],
+        help="“stores” são os grupos de WhatsApp; por padrão ficam sem o destaque.")
+    if st.form_submit_button("Salvar Link na Bio", type="primary"):
+        set_setting("bio_link_enabled", "1" if bio_on else "0")
+        set_setting("bio_link_text", bio_text.strip())
+        set_setting("bio_link_channels", ",".join(bio_channels))
+        st.success("Configuração do Link na Bio salva.")
+        st.rerun()
+st.info("O link em si precisa estar no campo de site da bio do perfil do Instagram: a API da Meta não permite "
+        "alterar a bio. Aqui o app só garante o aviso em destaque em cada postagem.")
+with st.expander("Prévia da legenda"):
+    st.code(bio_link.apply("✨ Nome do produto\n\nDescrição do anúncio…", "Instagram"), language=None)
+
+st.divider()
 from modules.page_manager_ui import render_page_manager
 render_page_manager()
 

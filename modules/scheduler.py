@@ -8,7 +8,7 @@ from modules.db import (
     claim_publication, coupon_block_reason, publications, publication_for_approval, product,
     update_publication, release_stale, setting, set_setting, run,
 )
-from modules import multi_publish
+from modules import bio_link, multi_publish
 from modules.images import platform_images
 from modules.product_validation import validate_social_product
 
@@ -56,6 +56,9 @@ def publish_item(publication_id):
         return False, "A publicação ainda não está liberada para envio."
     if row["channel"] not in (PAGE, "Facebook", "Instagram", "stores", "YouTube"):
         return False, "Este canal permanece em fluxo assistido; use o texto e as imagens disponíveis na fila."
+    # "Link na Bio" em destaque no topo da legenda, para todos os destinos do canal
+    row = dict(row)
+    row["caption"] = bio_link.apply(row.get("caption"), row["channel"])
 
     coupon_reason = coupon_block_reason(publication_id)
     if coupon_reason:

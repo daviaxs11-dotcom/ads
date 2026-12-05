@@ -4,7 +4,7 @@ from pathlib import Path
 
 from modules.db import request_publication_approval, publication_for_approval, product, setting, secret
 from modules.images import split_images
-from modules import waha
+from modules import bio_link, waha
 
 
 def approval_chat():
@@ -34,7 +34,7 @@ def send_for_approval(publication_id):
     horario = f"\nHorário: {when.replace('T', ' ')[:16]}" if when else ""
     msg = (f"📣 Aprovação de publicação #{publication_id}\n"
            f"Produto: {p.get('title', 'Produto')}\nCanal: {row['channel']} ({kind}){horario}\n\n"
-           f"{(row.get('caption') or '')[:2500]}\n\n"
+           f"{bio_link.apply(row.get('caption'), row['channel'])[:2500]}\n\n"
            f"Responda: APROVAR {publication_id} ou REPROVAR {publication_id}.")
     try:
         media_path = row.get("media_path")
@@ -81,7 +81,7 @@ def send_group_for_approval(publication_ids):
             f"✅ APROVAR {ids}\n❌ REPROVAR {ids}")
     try:
         waha.send_video(chat, media_path, head[:1000])
-        blocks = [f"*#{r['id']} · {r['channel']}*\n{(r.get('caption') or '')[:1200]}" for r in rows]
+        blocks = [f"*#{r['id']} · {r['channel']}*\n{bio_link.apply(r.get('caption'), r['channel'])[:1200]}" for r in rows]
         waha.send_text(chat, "\n\n──────────\n\n".join(blocks)[:3500])
     except Exception as exc:
         return False, f"Os vídeos aguardam aprovação, mas o WhatsApp não enviou a mensagem: {exc}"

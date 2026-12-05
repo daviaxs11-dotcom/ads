@@ -18,3 +18,4 @@ done
 if [ "${1:-}" = "--all" ] && command -v docker >/dev/null && [ -f docker-compose.waha.yml ]; then
   docker compose --env-file .env.waha -f docker-compose.waha.yml stop && echo "  ✔ WAHA parado"
 fi
+  
