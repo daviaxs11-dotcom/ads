@@ -1,44 +1,94 @@
 """Geração de anúncios com fallback para a descrição original do produto."""
 import base64
-import json
 import re
 import mimetypes
+import unicodedata
 import logging
 from pathlib import Path
 
-import requests
-
-from modules.db import secret, setting
+from modules import llm
+from modules.text_clean import strip_marketplace_boilerplate
 from modules.images import split_images
 
-MODEL = 'gemini-3.5-flash'
+MODEL = llm.GEMINI_MODEL
 logger = logging.getLogger(__name__)
 PLATFORMS = ('Facebook', 'Instagram', 'YouTube')
 
 
-def _api_key():
-    return secret('GEMINI_API_KEY') or setting('gemini_api_key', '')
+# Motivo pelo qual a última geração não usou IA (None = IA funcionou).
+# As páginas leem este valor para avisar o usuário.
+LAST_AI_WARNING = None
+LAST_AI_PROVIDER = None
+
+SCHEMA = {
+    'type': 'object',
+    'properties': {name: {'type': 'string'} for name in PLATFORMS},
+    'required': list(PLATFORMS),
+}
+
+
+def _norm_key(value):
+    text = unicodedata.normalize('NFKD', str(value)).encode('ascii', 'ignore').decode('ascii')
+    return re.sub(r'[^a-z0-9]', '', text.lower())
+
+
+def _coerce_text(value):
+    """Converte texto, dict ou lista devolvidos pelo modelo em um texto único."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        return '\n\n'.join(x for x in (_coerce_text(v) for v in value.values()) if x)
+    if isinstance(value, (list, tuple)):
+        return '\n'.join(x for x in (_coerce_text(v) for v in value) if x)
+    return '' if value is None else str(value).strip()
+
+
+def _normalize_captions(data):
+    """Aceita chaves em qualquer caixa e valores em texto, dict ou lista."""
+    if not isinstance(data, dict):
+        raise llm.LLMError('A IA não devolveu um objeto JSON.', retryable=True)
+    lookup = {_norm_key(k): v for k, v in data.items()}
+    if not any(_norm_key(n) in lookup for n in PLATFORMS) and len(data) == 1:
+        inner = next(iter(data.values()))
+        if isinstance(inner, dict):
+            lookup = {_norm_key(k): v for k, v in inner.items()}
+    out = {name: _coerce_text(lookup.get(_norm_key(name))) for name in PLATFORMS}
+    missing = [n for n in PLATFORMS if not out[n]]
+    if missing:
+        raise llm.LLMError('Resposta incompleta da IA para: ' + ', '.join(missing), retryable=True)
+    return out
+
+
+def _real_description(product):
+    return strip_marketplace_boilerplate(product.get('description'), product.get('title') or '')
 
 
 def _product_context(product):
+    description = _real_description(product)
     fields = {
         'Nome': product.get('title'),
-        'Descrição completa do anúncio no Mercado Livre (principal base do texto)': product.get('description'),
+        'Descrição completa do anúncio no Mercado Livre (principal base do texto)': description,
         'Preço': product.get('price'),
         'Categoria': product.get('category'),
         'Cor': product.get('color'),
         'Tamanhos, modelos ou variações disponíveis': product.get('sizes'),
         'Link do produto': product.get('ml_url'),
     }
-    return '\n'.join(f'{k}: {v}' for k, v in fields.items() if v)
+    lines = [f'{k}: {v}' for k, v in fields.items() if v]
+    if not description:
+        lines.append(
+            'Observação: este produto NÃO tem descrição detalhada. Escreva textos curtos usando '
+            'somente o nome, o preço, a cor e os tamanhos acima, sem inventar nenhuma característica.'
+        )
+    return '\n'.join(lines)
 
 
 def _fallback_platform_captions(product, include_price=True, hashtags=True):
     """Gera anúncios comerciais sem inventar características."""
     title = (product.get('title') or 'Confira este produto').strip()
-    description = (product.get('description') or '').strip()
+    description = _real_description(product)
     if not description:
-        description = 'Entre em contato para conhecer os detalhes deste produto.'
+        description = 'Confira os detalhes, cores e tamanhos disponíveis.'
 
     category = (product.get('category') or '').strip()
     details = []
@@ -92,21 +142,68 @@ def _fallback_platform_captions(product, include_price=True, hashtags=True):
     return captions
 
 
-def generate_platform_captions(product, include_price=True, hashtags=True):
-    """Gera textos comerciais para Facebook, Instagram e YouTube."""
-    def fallback(reason):
-        logger.warning('Gemini indisponível; usando descrição original do produto como fallback: %s', reason)
-        return _fallback_platform_captions(product, include_price, hashtags)
+def _ensure_essentials(captions, product, include_price=True):
+    """Garante preço e link no texto, mesmo quando o modelo (principalmente um Llama pequeno) os omite."""
+    link = (product.get('ml_url') or '').strip()
+    price = (product.get('price') or '').strip()
+    digits = lambda v: re.sub(r'\D', '', v)
+    out = {}
+    for name, text in captions.items():
+        text = text.strip()
+        extra = []
+        if include_price and price and digits(price) and digits(price) not in digits(text):
+            extra.append('💰 Preço: ' + price)
+        if link and link not in text:
+            extra.append('🛍️ Confira o produto: ' + link)
+        if extra:
+            lines = text.split('\n')
+            tags = []
+            # mantém as hashtags como última linha do texto
+            while lines and lines[-1].strip() and all(w.startswith('#') for w in lines[-1].split()):
+                tags.insert(0, lines.pop())
+            text = '\n'.join(lines).rstrip() + '\n\n' + '\n'.join(extra)
+            if tags:
+                text += '\n\n' + '\n'.join(tags)
+        out[name] = text
+    return out
 
-    key = _api_key()
-    if not key:
-        return fallback('chave GEMINI_API_KEY não configurada')
+
+def _gemini_parts(product, prompt):
+    parts = [{'text': prompt}]
+    for path in split_images(product.get('images'))[:4]:
+        fp = Path(path)
+        if not fp.is_file() or fp.stat().st_size > 5 * 1024 * 1024:
+            continue
+        mime = mimetypes.guess_type(fp.name)[0] or 'image/jpeg'
+        if mime not in ('image/jpeg', 'image/png', 'image/webp'):
+            continue
+        parts.append({'inline_data': {'mime_type': mime, 'data': base64.b64encode(fp.read_bytes()).decode('ascii')}})
+    return parts
+
+
+def generate_platform_captions(product, include_price=True, hashtags=True, provider=None):
+    """Gera textos comerciais para Facebook, Instagram e YouTube.
+
+    provider: 'ollama' (Llama local) ou 'gemini'. Sem valor, usa o padrão das Configurações.
+    Se o provedor falhar, tenta o outro (quando disponível) e, por fim, usa a descrição original.
+    O motivo de qualquer falha fica em LAST_AI_WARNING.
+    """
+    global LAST_AI_WARNING, LAST_AI_PROVIDER
+    LAST_AI_WARNING = None
+    LAST_AI_PROVIDER = None
+
+    provider = (provider or llm.default_provider()).strip().lower()
+    if provider not in llm.PROVIDERS:
+        raise ValueError('Provedor de IA inválido: use ollama ou gemini.')
 
     facts = _product_context(product)
     preferences = (
         f'Preço: {"incluir quando informado" if include_price else "não mencionar"}. '
         f'Hashtags: {"usar quando fizer sentido" if hashtags else "não usar"}.'
     )
+    if (product.get('ml_url') or '').strip():
+        preferences += (' Inclua em cada texto o link do produto, copiado exatamente como informado '
+                        '(sem alterar nenhum caractere), perto do final.')
     prompt = f'''Você é um estrategista de marketing de performance e copywriter especializado em comércio eletrônico no Brasil.
 
 Seu objetivo é atrair pessoas com intenção real de comprar o produto, não apenas pessoas que interagem por curiosidade.
@@ -173,49 +270,42 @@ PREFERÊNCIAS:
 Responda SOMENTE com JSON válido, sem markdown, exatamente neste formato:
 {{"Facebook":"texto do anúncio","Instagram":"texto do anúncio","YouTube":"título e descrição do vídeo"}}'''
 
-    parts = [{'text': prompt}]
-    for path in split_images(product.get('images'))[:4]:
-        fp = Path(path)
-        if not fp.is_file() or fp.stat().st_size > 5 * 1024 * 1024:
-            continue
-        mime = mimetypes.guess_type(fp.name)[0] or 'image/jpeg'
-        if mime not in ('image/jpeg', 'image/png', 'image/webp'):
-            continue
-        parts.append({'inline_data': {'mime_type': mime, 'data': base64.b64encode(fp.read_bytes()).decode('ascii')}})
+    order = [provider]
+    other = 'gemini' if provider == 'ollama' else 'ollama'
+    if other == 'ollama' or llm.gemini_key():
+        order.append(other)
 
-    url = f'https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent'
-    try:
-        response = requests.post(
-            url,
-            params={'key': key},
-            json={
-                'contents': [{'parts': parts}],
-                'generationConfig': {
-                    'temperature': 0.5,
-                    'responseMimeType': 'application/json',
-                },
-            },
-            timeout=120,
-        )
-        if not response.ok:
-            try:
-                detail = response.json().get('error', {}).get('message', response.text)
-            except (ValueError, AttributeError):
-                detail = response.text
-            return fallback(f'HTTP {response.status_code}: {detail}')
+    errors = []
+    for name in order:
+        try:
+            if name == 'ollama':
+                attempts = [prompt, prompt + (
+                    '\n\nATENÇÃO: responda com um objeto JSON cujas chaves "Facebook", "Instagram" '
+                    'e "YouTube" contenham TEXTO simples (string), nunca objetos ou listas.')]
+                captions = None
+                for i, text in enumerate(attempts):
+                    try:
+                        captions = _normalize_captions(
+                            llm.ollama_json(text, temperature=0.5, timeout=300, schema=SCHEMA))
+                        break
+                    except llm.LLMError as exc:
+                        if not exc.retryable or i == len(attempts) - 1:
+                            raise
+                LAST_AI_PROVIDER = 'ollama'
+                return _ensure_essentials(captions, product, include_price)
+            captions = _normalize_captions(
+                llm.gemini_json(prompt, temperature=0.5, timeout=120, model=MODEL,
+                                parts=_gemini_parts(product, prompt)))
+            LAST_AI_PROVIDER = 'gemini'
+            return _ensure_essentials(captions, product, include_price)
+        except llm.LLMError as exc:
+            errors.append(f'{"Llama local (Ollama)" if name == "ollama" else "Gemini"}: {exc}')
+            logger.warning('Falha na IA (%s): %s', name, exc)
 
-        data = response.json()
-        raw = data['candidates'][0]['content']['parts'][0]['text']
-        captions = json.loads(raw)
-        missing = [
-            name for name in PLATFORMS
-            if not isinstance(captions.get(name), str) or not captions[name].strip()
-        ]
-        if missing:
-            return fallback('resposta incompleta para: ' + ', '.join(missing))
-        return {name: captions[name].strip() for name in PLATFORMS}
-    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
-        return fallback(str(exc))
+    LAST_AI_WARNING = ' | '.join(errors)
+    logger.warning('IA indisponível; usando descrição original do produto: %s', LAST_AI_WARNING)
+    return _fallback_platform_captions(product, include_price, hashtags)
+
 
 def make_caption(p, include_price=True, hashtags=True):
     """Fallback simples mantido para os fluxos antigos do aplicativo."""

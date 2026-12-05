@@ -1,0 +1,33 @@
+INTEGRAÇÃO DO OLLAMA (LLAMA LOCAL)
+
+Todo texto gerado por IA passa por modules/llm.py. O provedor padrão é escolhido em
+Configurações > Inteligência artificial e vale para: anúncios (Facebook/Instagram/YouTube),
+templates de vídeo, recomendação de música e anúncios com cupom.
+
+PREPARAÇÃO
+1. Instale o Ollama e deixe-o em execução (aplicativo aberto ou: ollama serve).
+2. Baixe um modelo:  ollama pull llama3.2:3b
+   (melhor qualidade: llama3.1:8b ou qwen2.5:7b, se o computador tiver memória)
+3. No projeto: Configurações > Inteligência artificial > "Testar Ollama".
+   O teste lista os modelos instalados e faz uma chamada real ao modelo.
+
+COMPORTAMENTO
+- Se o Ollama falhar, o sistema tenta o Gemini (se houver chave) e, por último, usa a
+  descrição original do produto. Quando isso acontece, a tela MOSTRA o motivo.
+- O Llama não analisa as fotos (só texto). O Gemini continua analisando as fotos.
+- A primeira geração pode demorar: o modelo precisa ser carregado na memória.
+
+O QUE FOI CORRIGIDO EM RELAÇÃO À INTEGRAÇÃO ANTERIOR
+- Endereço padrão 127.0.0.1 (localhost pode resolver para IPv6 e não conectar).
+- Ignora proxy do sistema nas chamadas ao Ollama.
+- Contexto de 8192 tokens (o padrão de 2048 cortava o prompt).
+- Usa JSON Schema para forçar texto em Facebook/Instagram/YouTube, com nova tentativa.
+- Aceita "llama3.2" como "llama3.2:3b"; se o modelo não existe, mostra a lista instalada.
+- Templates de vídeo e músicas não exigem mais chave Gemini.
+- Status das APIs ganhou a linha "Llama local (Ollama)".
+
+MODELOS COM RACIOCÍNIO (qwen3, deepseek-r1, gpt-oss...)
+- O sistema desliga o "pensamento" (think=false e /no_think no qwen3), porque ele gasta os
+  tokens e pode deixar o anúncio vazio ou cortado.
+- Em Configurações, informe o nome exato do modelo, por exemplo: qwen3:4b
+- Se o seu Ollama for antigo (< 0.9) e o modelo ainda "pensar", atualize o Ollama.

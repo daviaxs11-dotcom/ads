@@ -107,12 +107,6 @@ def list_templates():
 
 def recommend_template(product, goal="Venda", style="Automático"):
     """Escolhe um template usando exclusivamente informações textuais."""
-    key = secret("GEMINI_API_KEY") or setting("gemini_api_key", "")
-    if not key:
-        raise RuntimeError(
-            "Configure a chave Gemini em Configurações para usar a seleção por IA."
-        )
-
     fields = {
         "produto": product.get("title"),
         "categoria": product.get("category"),

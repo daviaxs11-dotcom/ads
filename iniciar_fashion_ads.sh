@@ -86,4 +86,4 @@ fi
 
 
 echo
-echo "Painel: http://localhost:$PORT   |   Estado: ./iniciar_fashion_ads.sh status   |   Parar: ./parar_fashion_ads.sh"
+echo "Painel: http://localhost:$PORT   |   Estado: ./iniciar_fashion_ads.sh status   |   Parar: ./parar_fashion_ads.sh   |   Reiniciar: ./reiniciar_fashion_ads.sh"

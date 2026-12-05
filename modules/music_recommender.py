@@ -36,12 +36,6 @@ PLATFORMS = {
 
 def recommend_music(product, duration=20, goal="Venda"):
     """Retorna recomendações musicais textuais, sem enviar fotos ou arquivos à IA."""
-    key = secret("GEMINI_API_KEY") or setting("gemini_api_key", "")
-    if not key:
-        raise RuntimeError(
-            "Configure a chave Gemini para recomendar trilhas musicais."
-        )
-
     fields = {
         "nome": product.get("title"),
         "categoria": product.get("category"),

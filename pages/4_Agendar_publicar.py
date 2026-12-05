@@ -6,6 +6,7 @@ from modules.db import (
     update_publication, schedule_publication, save_platform_drafts,
     mark_manual_publication,
 )
+from modules import copywriter
 from modules.copywriter import make_caption, generate_platform_captions, PLATFORMS
 from modules.images import split_images, platform_images, images_zip_bytes
 from modules.scheduler import publish_item, PAGE
@@ -30,7 +31,7 @@ page_header('Agendar e <em>publicar</em>', 'Os cinco anúncios gerados no cadast
 for kind, msg in st.session_state.pop('flash', []):
     (st.success if kind == 'ok' else st.error)(msg)
 
-# Se a geração automática falhou (por exemplo, chave Gemini ainda não configurada),
+# Se a geração automática falhou (por exemplo, IA indisponível),
 # permite tentar novamente sem cadastrar o produto de novo.
 focus_id = st.session_state.get('focus_product_id')
 auto_error = st.session_state.get('auto_generation_error')
@@ -40,11 +41,14 @@ if auto_error and focus_id:
     if st.button('Tentar gerar os 5 anúncios novamente', type='primary'):
         try:
             target = product(focus_id)
-            with st.spinner('Gerando os cinco anúncios com Gemini…'):
+            with st.spinner('Gerando os cinco anúncios com IA…'):
                 captions = generate_platform_captions(target)
                 save_platform_drafts(focus_id, captions)
             st.session_state.pop('auto_generation_error', None)
-            st.session_state['flash'] = [('ok', 'Os cinco rascunhos foram gerados e salvos. Agora você já pode agendar.')]
+            if copywriter.LAST_AI_WARNING:
+                st.session_state['flash'] = [('err', f'Rascunhos criados com o texto original do produto porque a IA falhou: {copywriter.LAST_AI_WARNING}')]
+            else:
+                st.session_state['flash'] = [('ok', 'Os cinco rascunhos foram gerados e salvos. Agora você já pode agendar.')]
             st.rerun()
         except Exception as exc:
             st.error(f'Não foi possível gerar os anúncios: {exc}')

@@ -7,9 +7,10 @@ DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 DESK="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
 NAME="vitrine-ads-manager.desktop"
+RESTART_NAME="vitrine-ads-reiniciar.desktop"
 
 if [ "${1:-}" = "--remover" ]; then
-  rm -f "$APPS/$NAME" "$DESK/$NAME"; echo "Atalho removido."; exit 0
+  rm -f "$APPS/$NAME" "$DESK/$NAME" "$APPS/$RESTART_NAME" "$DESK/$RESTART_NAME"; echo "Atalhos removidos."; exit 0
 fi
 chmod +x "$DIR"/*.sh
 mkdir -p "$APPS"
@@ -24,7 +25,11 @@ Path=$DIR
 Icon=applications-internet
 Terminal=false
 Categories=Office;Network;
-Actions=Parar;Status;
+Actions=Reiniciar;Parar;Status;
+
+[Desktop Action Reiniciar]
+Name=Reiniciar serviços
+Exec=bash -c 'cd "$DIR" && ./reiniciar_fashion_ads.sh'
 
 [Desktop Action Parar]
 Name=Parar serviços
@@ -36,9 +41,27 @@ Exec=bash -c 'cd "$DIR" && ./iniciar_fashion_ads.sh status; read -rp "Enter para
 Terminal=true
 DESKTOP
 chmod +x "$APPS/$NAME"
+
+# Atalho próprio para reiniciar (aparece no menu e na Área de Trabalho)
+cat > "$APPS/$RESTART_NAME" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Reiniciar Vitrine Ads
+Comment=Para e inicia novamente todos os serviços e abre o painel
+Exec=bash -c 'cd "$DIR" && ./reiniciar_fashion_ads.sh'
+Path=$DIR
+Icon=view-refresh
+Terminal=false
+Categories=Office;Network;
+DESKTOP
+chmod +x "$APPS/$RESTART_NAME"
+
 if [ -d "$DESK" ]; then
-  cp "$APPS/$NAME" "$DESK/$NAME"; chmod +x "$DESK/$NAME"
-  command -v gio >/dev/null && gio set "$DESK/$NAME" metadata::trusted true 2>/dev/null || true
+  for f in "$NAME" "$RESTART_NAME"; do
+    cp "$APPS/$f" "$DESK/$f"; chmod +x "$DESK/$f"
+    command -v gio >/dev/null && gio set "$DESK/$f" metadata::trusted true 2>/dev/null || true
+  done
 fi
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
-echo "Atalho instalado em: $APPS/$NAME"; [ -d "$DESK" ] && echo "Cópia na Área de Trabalho: $DESK/$NAME"
+echo "Atalhos instalados em: $APPS (Vitrine Ads Manager e Reiniciar Vitrine Ads)"; if [ -d "$DESK" ]; then echo "Cópias na Área de Trabalho: $DESK"; fi

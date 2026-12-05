@@ -80,6 +80,18 @@ def check_youtube(dest):
         return BAD, _short(exc)
 
 
+def check_ollama():
+    from modules import llm
+    try:
+        models, url = llm.ollama_models(timeout=5)
+    except Exception as exc:
+        return BAD, _short(exc)
+    wanted = llm.ollama_model()
+    if llm._resolve_model(wanted, models):
+        return OK, f"{url} · modelo {wanted}"
+    return BAD, f"conectado, mas o modelo {wanted} não está instalado (ollama pull {wanted})"
+
+
 def check_gemini():
     key = secret("GEMINI_API_KEY") or setting("gemini_api_key", "")
     if not key:
@@ -173,6 +185,7 @@ def collect():
         jobs.append(("Instagram", d.label, check_instagram, (d,)))
     for d in multi_publish.destinations("youtube"):
         jobs.append(("YouTube", d.label, check_youtube, (d,)))
+    jobs.append(("IA", "Llama local (Ollama)", check_ollama, ()))
     jobs.append(("IA", "Gemini", check_gemini, ()))
     jobs.append(("IA", "OpenRouter", check_openrouter, ()))
     jobs.append(("Publicação", "URL pública (Instagram)", check_public_url, ()))

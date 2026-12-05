@@ -3,6 +3,7 @@ from pathlib import Path
 from modules.db import init_db, save_product, product as get_product, save_platform_drafts
 from modules.images import save_uploads, join_images
 from modules.mercadolivre import fetch_product, parse_page, download_images, DEBUG_HTML
+from modules import copywriter
 from modules.copywriter import generate_platform_captions, PLATFORMS
 from modules.ui import sidebar, CATEGORIES
 from modules.theme import page_header
@@ -137,16 +138,19 @@ if submit:
         if len(downloaded) < len(chosen):
             st.session_state['flash'] = [('err', f'Produto #{pid} salvo. Atenção: {len(chosen) - len(downloaded)} foto(s) do link não puderam ser baixadas.')]
         else:
-            st.session_state['flash'] = [('ok', f'Produto #{pid} salvo. Os cinco rascunhos serão criados com Gemini ou com a descrição do Mercado Livre se a IA não responder.')]
+            st.session_state['flash'] = [('ok', f'Produto #{pid} salvo. Os cinco rascunhos serão criados com IA (Ollama/Gemini) ou com a descrição do Mercado Livre se a IA não responder.')]
 
         # Gera e grava os cinco anúncios como rascunhos no mesmo fluxo do cadastro.
-        # O produto permanece salvo mesmo quando a API Gemini estiver sem chave ou indisponível.
+        # O produto permanece salvo mesmo quando a IA estiver indisponível ou indisponível.
         try:
             saved_product = get_product(pid)
-            with st.spinner('Produto salvo. Criando os 5 anúncios com Gemini ou usando a descrição do Mercado Livre como alternativa…'):
+            with st.spinner('Produto salvo. Criando os 5 anúncios com IA ou usando a descrição do Mercado Livre como alternativa…'):
                 captions = generate_platform_captions(saved_product)
                 save_platform_drafts(pid, captions)
-            st.session_state['flash'] = [('ok', f'Produto #{pid} salvo e os cinco rascunhos foram gerados: Facebook, Instagram, TikTok, stores e YouTube. Agora escolha a data e o horário de publicação.')]
+            if copywriter.LAST_AI_WARNING:
+                st.session_state['flash'] = [('err', f'Produto #{pid} salvo. Os rascunhos foram criados com o texto original do produto porque a IA falhou: {copywriter.LAST_AI_WARNING}')]
+            else:
+                st.session_state['flash'] = [('ok', f'Produto #{pid} salvo e os cinco rascunhos foram gerados: Facebook, Instagram, TikTok, stores e YouTube. Agora escolha a data e o horário de publicação.')]
             st.session_state.pop('auto_generation_error', None)
         except Exception as exc:
             st.session_state['auto_generation_error'] = str(exc)

@@ -1,5 +1,6 @@
 import os
 import streamlit as st
+from modules import llm
 from modules.db import init_db, setting, set_setting, secret
 from modules.facebook import token_source
 from modules.ui import sidebar
@@ -9,8 +10,43 @@ from modules.youtube import connect_youtube, youtube_connection
 st.set_page_config(page_title='Configurações', page_icon='⚙️', layout='wide')
 init_db()
 sidebar()
-page_header('<em>Configurações</em>', 'Conecte Gemini, Meta, YouTube e WhatsApp e gerencie páginas e canais. Chaves sensíveis ficam melhor em secrets.toml.', kicker='Sistema')
+page_header('<em>Configurações</em>', 'Conecte Ollama, Gemini, Meta, YouTube e WhatsApp e gerencie páginas e canais. Chaves sensíveis ficam melhor em secrets.toml.', kicker='Sistema')
 
+st.subheader('Inteligência artificial — provedor de texto')
+st.caption('Escolha o mecanismo padrão para anúncios, templates de vídeo, trilhas musicais e anúncios com cupom.')
+with st.form('ai_provider_form'):
+    selected_provider = st.radio(
+        'Provedor padrão', options=list(llm.PROVIDERS),
+        index=list(llm.PROVIDERS).index(llm.default_provider()),
+        format_func=lambda v: 'Llama local (Ollama)' if v == 'ollama' else 'Google Gemini',
+        horizontal=True,
+    )
+    ollama_url_in = st.text_input('Endereço do Ollama', value=llm.ollama_url(),
+                                  help='Padrão: http://127.0.0.1:11434 (use 127.0.0.1 em vez de localhost se der erro de conexão).')
+    ollama_model_in = st.text_input('Modelo do Ollama', value=llm.ollama_model(),
+                                    help='Precisa estar instalado: ollama pull NOME_DO_MODELO')
+    if st.form_submit_button('Salvar provedor de IA', type='primary'):
+        if not ollama_url_in.strip().startswith(('http://', 'https://')):
+            st.error('Informe um endereço HTTP/HTTPS válido para o Ollama.')
+        elif not ollama_model_in.strip():
+            st.error('Informe o nome do modelo do Ollama.')
+        else:
+            set_setting('ai_provider', selected_provider)
+            set_setting('ollama_url', ollama_url_in.strip().rstrip('/'))
+            set_setting('ollama_model', ollama_model_in.strip())
+            st.success('Provedor de IA salvo.')
+
+if st.button('Testar Ollama', key='test_ollama'):
+    try:
+        with st.spinner('Conectando ao Ollama e testando o modelo…'):
+            installed, used_url = llm.ollama_models()
+            st.success(f'Conectado em {used_url}. Modelos instalados: ' + (', '.join(installed) or 'nenhum'))
+            result = llm.ollama_json('Responda somente com o JSON {"ok": true}', temperature=0, timeout=300)
+        st.success(f'O modelo {llm.ollama_model()} respondeu corretamente: {result}')
+    except Exception as exc:
+        st.error(str(exc))
+
+st.divider()
 st.subheader('Google Gemini — inteligência artificial')
 st.caption('Modelo utilizado para criar os anúncios: gemini-3.5-flash.')
 if os.environ.get('GEMINI_API_KEY') or secret('GEMINI_API_KEY'):

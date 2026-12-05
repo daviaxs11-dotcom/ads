@@ -11,6 +11,7 @@ from urllib.parse import urlparse, urljoin
 import requests
 
 from modules.browser import BrowserUnavailable
+from modules.text_clean import strip_marketplace_boilerplate
 from modules.images import IMG_DIR
 
 PAGE_HOSTS = ('mercadolivre.com.br', 'mercadolivre.com', 'mercadolibre.com', 'meli.la')
@@ -689,7 +690,8 @@ def parse_page(page):
     rendered_description = _clean_description(meta.get('meli-scraped-description') or '')
     embedded_description = _description_from_embedded_data(page)
     jsonld_description = _clean_description(product.get('description') or '')
-    meta_description = _clean_description(meta.get('og:description') or meta.get('description') or '')
+    meta_description = strip_marketplace_boilerplate(
+        _clean_description(meta.get('og:description') or meta.get('description') or ''), title)
     description = (dom_description or rendered_description or embedded_description
                    or jsonld_description or meta_description)
     if dom_description:
