@@ -22,6 +22,7 @@ logger = logging.getLogger("fashion_ads_video_worker")
 VIDEO_DIR = (BASE / "data" / "videos").resolve()
 ELIGIBLE = ("Rascunho", "Agendado", "Aguardando aprovação", "Aprovado", "Falha")
 VIDEO_CHANNELS = ("Facebook", "Instagram", "YouTube")
+MAX_JOBS_PER_CYCLE = 1  # evita renderizações consecutivas sem intervalo
 
 
 def _now():
@@ -355,7 +356,7 @@ def process_cycle():
     added = enqueue_missing_video_jobs()
     processed = 0
     sent_ids = []
-    while True:
+    while processed < MAX_JOBS_PER_CYCLE:
         pid = _claim_job()
         if pid is None:
             break

@@ -466,7 +466,7 @@ def generate_product_video(product, caption="", duration=20, output=None,
         theme="auto",
         cutout_mode="auto",
     )
-    ad.render(output, workers=0)
+    ad.render(output, workers=1)
 
     if not output.is_file() or output.stat().st_size == 0:
         raise RuntimeError("O novo motor não criou um MP4 válido.")

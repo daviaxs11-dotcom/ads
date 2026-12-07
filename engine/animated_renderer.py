@@ -662,12 +662,12 @@ class AnimatedAd:
         destino.parent.mkdir(parents=True, exist_ok=True)
         cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{self.W}x{self.H}", "-r", str(self.fps), "-i", "-",
-               "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+               "-an", "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "19",
                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(destino)]
         with tempfile.TemporaryFile() as erro:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=erro)
-            n = workers or os.cpu_count() or 1
-            n = max(1, min(n, 8, self.total))
+            # Não usar todos os núcleos automaticamente: preserva a responsividade do desktop.
+            n = max(1, min(int(workers or 1), 2, self.total))
             pool = None
             try:
                 if n > 1 and "fork" in mp.get_all_start_methods():

@@ -65,7 +65,7 @@ fi
 # 2) processos Python (cada um independente: se um cair, os outros seguem)
 start catalog_sync "$PY" -u run_catalog_sync.py
 start webhook      "$PY" -u run_whatsapp_webhook.py
-start video_worker "$PY" -u run_video_worker.py
+start video_worker nice -n 5 "$PY" -u run_video_worker.py
 start scheduler    "$PY" -u run_scheduler.py
 [ "${PUBLIC_IMAGES:-0}" = "1" ] && start public_images "$PY" -u scripts/public_images.py
 
