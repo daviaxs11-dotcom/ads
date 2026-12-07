@@ -1,0 +1,62 @@
+WAN 2.x (VÍDEO POR IA LOCAL)
+
+Há dois modos, escolhidos em Configurações > Wan 2.x: LINHA DE COMANDO e COMFYUI.
+
+=== MODO LINHA DE COMANDO ===
+Você cola o comando que JÁ FUNCIONA no seu terminal e troca três partes por marcadores:
+  {IMAGE}   caminho da foto do produto
+  {PROMPT}  texto do vídeo (gerado em inglês pela IA configurada)
+  {OUTPUT}  arquivo onde o clipe deve ser salvo
+  ({SEED} = número aleatório, {OUTPUT_DIR} = pasta temporária, ambos opcionais)
+
+Exemplo (Wan2.1 oficial):
+  cd ~/Wan2.1 && source venv/bin/activate && python generate.py --task i2v-14B --size 832*480 \
+    --ckpt_dir ./Wan2.1-I2V-14B-480P --image {IMAGE} --prompt {PROMPT} --save_file {OUTPUT} \
+    --offload_model True --t5_cpu
+
+Regras:
+- Não coloque aspas nos marcadores: o sistema protege espaços e caracteres especiais sozinho.
+- Pode usar cd, source/conda activate e && no comando, ou o caminho completo do Python do Wan.
+- Se o seu Wan não aceita escolher o arquivo de saída, omita {OUTPUT} e informe em
+  "Pasta de execução" / "Pasta onde o Wan salva os vídeos": o sistema pega o vídeo novo de lá.
+- O comando roda uma vez por foto. Como o modelo é carregado a cada vez, comece com 1 ou 2 clipes.
+- O botão "Testar configuração do Wan" só valida o comando (não roda o Wan). O teste real é
+  gerar um vídeo na página Gerar vídeo com o modelo Wan 2.x e 1 clipe.
+
+Problemas comuns:
+- "terminou com erro": as últimas linhas do Wan aparecem na tela; falta de memória é detectada.
+- "não encontrei o vídeo gerado": use {OUTPUT} ou informe a pasta de saída.
+- "excedeu o tempo limite": aumente o tempo máximo por clipe.
+
+=== MODO COMFYUI ===
+O sistema usa o Wan que roda no seu ComfyUI para animar as fotos do produto.
+
+PREPARAÇÃO (uma vez)
+1. Abra o ComfyUI e deixe SEU workflow de imagem-para-vídeo do Wan funcionando lá dentro.
+2. Exporte em formato API: menu Workflow > Export (API)
+   (versões antigas: botão "Save (API Format)"). O arquivo normal de edição NÃO serve.
+3. No projeto: Configurações > "Wan 2.x" > envie o JSON, confira o endereço
+   (padrão http://127.0.0.1:8188) e clique em "Testar Wan / ComfyUI".
+   O teste mostra quais nós foram reconhecidos (imagem, texto, saída).
+4. Em "Gerar vídeo", escolha o modelo "Wan 2.x — fotos animadas por IA (local)".
+
+COMO O SISTEMA PREENCHE O WORKFLOW
+- Imagem: envia a foto ao ComfyUI e coloca no nó LoadImage (ou onde estiver {{IMAGE}}).
+- Texto: descobre o prompt positivo seguindo a ligação do amostrador (o negativo não é alterado)
+  ou usa o campo onde você escreveu {{PROMPT}}. O texto é gerado em inglês pela IA configurada.
+- Seed: sorteada a cada clipe (ou {{SEED}}).
+- Saída: precisa de um nó que salve MP4/WebM (Save Video, Video Combine...).
+Tamanho, frames, modelos e LoRAs continuam sendo os do SEU workflow.
+
+RESULTADO
+- Um clipe por foto (1 a 6, configurável), unidos em MP4 vertical 1080x1920 com o painel de
+  título/preço e, se escolhida, a música. A duração final é a soma dos clipes.
+- Cada clipe leva alguns minutos; mantenha o ComfyUI aberto.
+- O Wan só é usado quando escolhido manualmente (não entra na escolha automática por IA
+  nem no worker automático de vídeos).
+
+PROBLEMAS COMUNS
+- "Não foi possível conectar": ComfyUI fechado ou endereço errado.
+- "O ComfyUI recusou o workflow": modelo/nó personalizado ausente; teste o workflow no próprio ComfyUI.
+- "Out of memory": reduza resolução/frames no workflow.
+- "Não salvou um arquivo de vídeo": troque o nó de saída por Save Video / Video Combine.

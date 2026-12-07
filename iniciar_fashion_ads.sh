@@ -47,6 +47,7 @@ fi
 echo "== Vitrine Ads Manager =="
 [ -x "$PY" ] || { fail "Ambiente virtual não encontrado em .venv. Crie com: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"; exit 1; }
 "$PY" -c "import streamlit" 2>/dev/null || { fail "Streamlit não instalado no .venv. Rode: .venv/bin/pip install -r requirements.txt"; exit 1; }
+"$PY" -c "import numpy" 2>/dev/null || { fail "Dependência numpy ausente. Rode: .venv/bin/pip install -r requirements.txt"; exit 1; }
 "$PY" -c "from modules.db import init_db; init_db()" || { fail "Falha ao preparar o banco de dados."; exit 1; }
 ok "banco de dados pronto"
 

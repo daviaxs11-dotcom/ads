@@ -9,7 +9,6 @@ from modules.db import (
 from modules.images import split_images
 from modules.video_generator import generate_product_video
 from modules.music_library import select_music
-from modules.video_templates import list_templates, recommend_template
 from modules.music_recommender import recommend_music
 from modules.copywriter import generate_platform_captions
 from modules.approval import send_for_approval
@@ -88,68 +87,11 @@ with right:
         st.warning("Este produto não possui fotos válidas.")
 
 st.divider()
-st.subheader("Modelos de anúncios")
-
-templates = list_templates()
-labels = {key: value["name"] for key, value in templates.items()}
-
-template_key = f"video_template_{p['id']}"
-reason_key = f"video_template_reason_{p['id']}"
-
-if (
-    template_key not in st.session_state
-    or st.session_state[template_key] not in templates
-):
-    st.session_state[template_key] = "editorial"
-
-goal = st.selectbox(
-    "Objetivo do anúncio",
-    ["Venda", "Lançamento", "Promoção", "Divulgação da coleção"],
-    key=f"video_goal_{p['id']}",
-)
-
-style = st.selectbox(
-    "Estilo desejado",
-    [
-        "Automático",
-        "Elegante",
-        "Moderno",
-        "Minimalista",
-        "Chamativo",
-        "Jovem e dinâmico",
-    ],
-    key=f"video_style_{p['id']}",
-)
-
-if st.button("✨ Escolher modelo com IA", use_container_width=True):
-    try:
-        with st.spinner("Analisando somente os dados textuais..."):
-            recommendation = recommend_template(
-                p, goal=goal, style=style
-            )
-
-        st.session_state[template_key] = recommendation["template_id"]
-        st.session_state[reason_key] = recommendation["reason"]
-        st.success(
-            "Modelo recomendado: " + labels[recommendation["template_id"]]
-        )
-    except Exception as exc:
-        st.error(f"Não foi possível escolher o modelo: {exc}")
-
-selected_template = st.selectbox(
-    "Modelo visual do anúncio",
-    options=list(templates.keys()),
-    format_func=lambda key: labels[key],
-    key=template_key,
-)
-
-st.caption(templates[selected_template]["description"])
-
-if st.session_state.get(reason_key):
-    st.info("Justificativa da IA: " + st.session_state[reason_key])
-
-st.caption(
-    "A IA recebe somente dados textuais. Fotos e renderização permanecem locais."
+st.subheader("Direção criativa automática")
+st.info(
+    "O Qwen3:4b define automaticamente o nicho, público-alvo, conceito, "
+    "direção visual, cores e roteiro. O renderizador aplica animações, "
+    "movimento, iluminação e efeitos às fotos do produto."
 )
 
 st.divider()
@@ -199,7 +141,6 @@ if st.button(
             recs = recommend_music(
                 p,
                 duration=duration,
-                goal=goal,
             )
         st.session_state[music_key] = recs
         st.success("Recomendações musicais criadas.")
@@ -248,7 +189,7 @@ if st.button(
         recs = st.session_state.get(music_key)
         if not recs:
             with st.spinner("A IA está recomendando o estilo musical..."):
-                recs = recommend_music(p, duration=duration, goal=goal)
+                recs = recommend_music(p, duration=duration)
                 st.session_state[music_key] = recs
 
         music = select_music(recs, selected_channels or VIDEO_CHANNELS)
@@ -258,7 +199,6 @@ if st.button(
                 product=p,
                 caption=caption,
                 duration=duration,
-                template_id=selected_template,
                 music_path=music["path"],
             )
 
@@ -272,7 +212,7 @@ if st.button(
             "product_id": p["id"],
             "path": str(output_path),
             "duration": duration,
-            "template": selected_template,
+            "template": "Motor animado IA",
             "caption": caption,
             "music_name": music["name"],
             "music_path": music["path"],
@@ -297,7 +237,7 @@ if generated and generated.get("product_id") == p["id"]:
 
     st.caption(
         f"Duração: {generated['duration']} segundos · "
-        f"Modelo: {labels.get(generated['template'], generated['template'])}"
+        f"Motor: {generated['template']}"
     )
     if generated.get("music_name"):
         st.caption(f"🎵 Música incorporada: {generated['music_name']}")
@@ -406,4 +346,4 @@ if generated and generated.get("product_id") == p["id"]:
         "APROVAR com o ID recebido pelo WhatsApp."
     )
 else:
-    st.info("Escolha um modelo, configure o vídeo e clique em Gerar vídeo.")
+    st.info("Configure a duração e o texto promocional e clique em Gerar vídeo.")

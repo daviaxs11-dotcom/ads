@@ -410,136 +410,69 @@ def preview_frame(product, caption="", template_id="editorial", coupon=None):
 
 
 
-def generate_product_video(product, caption="", duration=20, output=None, template_id="editorial", music_path=None, coupon=None):
-    """Gera vídeo MP4 vertical com FFmpeg ou Remotion, conforme o modelo."""
+def generate_product_video(product, caption="", duration=20, output=None,
+                           template_id="editorial", music_path=None, coupon=None):
+    """Gera o vídeo com o motor animado do Estúdio IA; áudio continua sob controle do Fashion Ads."""
+    from engine.animated_renderer import AnimatedAd
+    from engine.roteiro import gerar_roteiro
 
-    # Modelos Remotion usam o renderizador externo e mantêm o fluxo de fotos local.
-    if str(template_id).startswith("remotion_"):
-        from modules.remotion_video import generate_remotion_product_video
-
-        # O template Remotion já possui um painel próprio para o cupom.
-        # Não repetir o texto promocional na descrição: isso causava duplicidade
-        # e deixava o rodapé visualmente carregado.
-        rendered = generate_remotion_product_video(
-            product=product,
-            caption=caption,
-            duration=duration,
-            output=output,
-            template_id=template_id,
-            coupon=coupon,
-        )
-        if music_path:
-            return _add_music_to_video(rendered, music_path, duration)
-        return rendered
-
-    # Os cinco modelos originais continuam usando FFmpeg.
     if not shutil.which("ffmpeg"):
         raise RuntimeError("FFmpeg não está instalado.")
-
     try:
         duration = int(duration)
     except (TypeError, ValueError):
         raise ValueError("A duração deve ser um número inteiro.")
-
     if not 15 <= duration <= 30:
         raise ValueError("A duração deve estar entre 15 e 30 segundos.")
 
     photos = [
-        Path(p)
-        for p in split_images(product.get("images"))
-        if Path(p).is_file()
+        str(Path(path).expanduser().resolve())
+        for path in split_images(product.get("images"))
+        if Path(path).expanduser().is_file()
     ][:8]
-
     if not photos:
         raise RuntimeError("O produto não possui fotos válidas.")
 
     VIDEO_DIR.mkdir(parents=True, exist_ok=True)
-
     if output is None:
         output = VIDEO_DIR / f"video_{uuid.uuid4().hex}.mp4"
     else:
-        output = Path(output)
+        output = Path(output).expanduser().resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
 
-    segment = duration / len(photos)
+    studio_product = {
+        "name": str(product.get("title") or product.get("name") or "Produto"),
+        "description": str(product.get("description") or ""),
+        "price": str(product.get("price") or ""),
+    }
 
-    with tempfile.TemporaryDirectory(prefix="fashion_video_") as temp:
-        overlay = Path(temp) / "overlay.png"
-        _make_overlay(product, caption, overlay, template_id, coupon=coupon)
+    # Qwen3:4b decide nicho, público, conceito, direção visual, paleta e cenas.
+    campaign, origin, warnings = gerar_roteiro(
+        studio_product,
+        duration,
+        "Vertical 9:16 (Reels/Shorts)",
+        usar_ia=True,
+        tentativas=1,
+    )
+    if caption:
+        campaign["social_caption"] = str(caption)
 
-        command = [
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y"
-        ]
-
-        for photo in photos:
-            command += [
-                "-loop", "1",
-                "-framerate", str(FPS),
-                "-t", str(segment),
-                "-i", str(photo),
-            ]
-
-        overlay_index = len(photos)
-        command += ["-loop", "1", "-i", str(overlay)]
-
-        filters = []
-
-        for index in range(len(photos)):
-            filters.append(
-                f"[{index}:v]"
-                f"scale=940:1050:force_original_aspect_ratio=decrease,"
-                f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=0x11131a,"
-                f"setsar=1,"
-                f"trim=duration={segment},"
-                f"setpts=PTS-STARTPTS[v{index}]"
-            )
-
-        inputs = "".join(f"[v{i}]" for i in range(len(photos)))
-        filters.append(
-            f"{inputs}concat=n={len(photos)}:v=1:a=0[base]"
-        )
-        filters.append(f"[{overlay_index}:v]format=rgba[ov]")
-        filters.append(
-            "[base][ov]overlay=0:0:shortest=1,"
-            "format=yuv420p[out]"
-        )
-
-        command += [
-            "-filter_complex", ";".join(filters),
-            "-map", "[out]",
-            "-an",
-            "-t", str(duration),
-            "-r", str(FPS),
-            "-c:v", "libx264",
-            "-preset", "medium",
-            "-crf", "21",
-            "-pix_fmt", "yuv420p",
-            "-movflags", "+faststart",
-            str(output),
-        ]
-
-        try:
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=600,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise RuntimeError(
-                "A geração do vídeo excedeu 10 minutos."
-            ) from exc
-
-        if result.returncode != 0:
-            raise RuntimeError(
-                "Erro ao gerar vídeo com FFmpeg: "
-                + (result.stderr or "erro desconhecido")[-2500:]
-            )
+    ad = AnimatedAd(
+        photos,
+        campaign,
+        studio_product,
+        "Vertical 9:16 (Reels/Shorts)",
+        fps=30,
+        theme="auto",
+        cutout_mode="auto",
+    )
+    ad.render(output, workers=0)
 
     if not output.is_file() or output.stat().st_size == 0:
-        raise RuntimeError("O arquivo de vídeo não foi criado corretamente.")
+        raise RuntimeError("O novo motor não criou um MP4 válido.")
 
+    # Importante: o Estúdio entrega vídeo mudo. A escolha e a mixagem musical
+    # pertencem exclusivamente ao Fashion Ads Manager.
     if music_path:
         return _add_music_to_video(output, music_path, duration)
-
     return str(output)

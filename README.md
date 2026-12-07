@@ -27,3 +27,11 @@ os campos necessários. As seções são `[meta_1]` até `[meta_5]`, com `access
 `facebook_page_id`, `instagram_user_id` e `graph_version`. Valores do arquivo têm
 prioridade sobre os dados Meta correspondentes no banco local. Os processos Streamlit,
 workers e scripts usam o mesmo leitor central.
+
+
+## Motor de vídeos integrado
+A geração de vídeos promocionais usa o renderizador animado do Estúdio IA Publicitária
+(`engine/` e `ai/`), com roteiro Qwen3:4b e decisões criativas automáticas.
+O motor gera o MP4 sem áudio. A recomendação, seleção da biblioteca local e incorporação
+da música continuam exclusivamente nos módulos `music_recommender.py`,
+`music_library.py` e `video_generator.py` do Fashion Ads Manager.
