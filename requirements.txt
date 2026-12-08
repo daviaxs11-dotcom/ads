@@ -1,6 +1,7 @@
 streamlit>=1.40,<2
 requests>=2.31,<3
 Pillow>=10,<13
+opencv-python-headless>=4.8   # plano B do recorte sem IA (opcional)
 numpy>=1.26,<3
 playwright>=1.48,<2
 google-auth-oauthlib>=1.2,<2
