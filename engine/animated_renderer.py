@@ -241,7 +241,8 @@ def plan(campaign: dict, product: dict, theme: str = "auto") -> dict:
 # --------------------------------------------------------------------------------------
 class AnimatedAd:
     def __init__(self, image_paths, campaign: dict, product: dict, format_name: str, fps: int = 30,
-                 theme: str = "auto", cutout_mode: str = "auto", tolerance: int = 28, backgrounds=None):
+                 theme: str = "auto", cutout_mode: str = "auto", tolerance: int = 28, backgrounds=None,
+                 apoiado: bool = False):
         if not image_paths:
             raise ValueError("Adicione ao menos uma foto do produto.")
         # valida as fotos e tira repetidas (mesmo conteúdo) para cada cena mostrar a foto que você escolheu
@@ -261,6 +262,7 @@ class AnimatedAd:
         self.W, self.H = self.fmt["size"]
         self.fps = fps
         self.ai = bool(backgrounds)          # True = fundo gerado por IA no lugar do fundo por código
+        self.apoiado = apoiado and self.ai   # True = produto parado sobre a superfície do cenário
         self.glow_k = 0.35 if self.ai else 0.55
         th = THEMES[self.plan["tema"]]
         self.th = th
@@ -317,7 +319,10 @@ class AnimatedAd:
         mascara = Image.new("L", (W, H), 0)
         mascara.paste(sprite.getchannel("A"), ((W - pw) // 2, self.base_y - ph))
         glow = np.asarray(mascara.filter(ImageFilter.GaussianBlur(70)), dtype=np.float32)[..., None] / 255.0
-        return dict(idx=idx, sprite=sprite, pw=pw, ph=ph, glow=glow, t0=0.0)
+        sombra = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(sombra).ellipse((W / 2 - pw * 0.52, self.base_y - 22, W / 2 + pw * 0.52, self.base_y + 22), fill=255)
+        sombra = np.asarray(sombra.filter(ImageFilter.GaussianBlur(14)), dtype=np.float32)[..., None] / 255.0
+        return dict(sombra=sombra, idx=idx, sprite=sprite, pw=pw, ph=ph, glow=glow, t0=0.0)
 
     def _montar_fundo(self, cores: dict) -> None:
         W, H, base = self.W, self.H, self.base_y
@@ -374,7 +379,7 @@ class AnimatedAd:
         img = self.fundos_ia[idx]
         bw, bh = img.size
         X, Y = self.mesh_X, self.mesh_Y
-        amp = float(self.th.get("warp", 0.0))
+        amp = 0.0 if self.apoiado else float(self.th.get("warp", 0.0))
         dx = dy = 0.0
         if amp > 0:
             dx = amp * (np.sin(Y * 0.011 + t * 1.1) + 0.6 * np.sin(X * 0.007 - t * 0.8 + Y * 0.004))
@@ -485,6 +490,8 @@ class AnimatedAd:
         z = z_glob * ((0.90 + 0.10 * e) if primeiro else (0.95 + 0.05 * e))
         dy = 12.0 * math.sin(2 * math.pi * t / 4.5) * (e if primeiro else 1.0)
         rot = math.radians(1.0 * math.sin(2 * math.pi * t / 7.0))
+        if self.apoiado:
+            z, dy, rot = 1.0, 0.0, 0.0
         ca, sa = math.cos(rot) / z, math.sin(rot) / z
         ya = base + dy - self.ry0
         ax, ay = p["pw"] / 2, p["ph"]
@@ -502,6 +509,8 @@ class AnimatedAd:
             arr[..., :3] += banda * alfa * 85.0
         # brilho (glow) atrás do produto
         frame += p["glow"] * self.accent * (self.glow_k * (0.85 + 0.15 * math.sin(t * 1.6)) * (0.2 + 0.8 * e) * peso)
+        if self.apoiado:
+            frame *= 1.0 - 0.6 * p["sombra"] * (ent_alpha * peso)      # sombra de contato
         # reflexo (água ondulada ou chão polido); com fundo de IA o produto flutua, sem chão
         if not self.ai:
             local = base - self.ry0
@@ -532,6 +541,8 @@ class AnimatedAd:
             z_bg = 1.0 + 0.10 * smooth(tn)
             panx = 0.035 * W * math.sin(2 * math.pi * t / max(6.0, self.total_s * 1.2))
             pany = -0.03 * H * tn + 0.008 * H * math.sin(2 * math.pi * t / 5.0)
+            if self.apoiado:                       # fundo parado: o produto não pode "escorregar"
+                z_bg, panx, pany = 1.0, 0.0, 0.0
             nb = len(self.fundos_ia)
             bi = min(cena["i"], nb - 1)
             frame = self._fundo_ia_em(bi, t, z_bg, panx, pany)
@@ -543,7 +554,7 @@ class AnimatedAd:
         else:
             frame = self.bg.copy()
 
-        if th["rays"] > 0:
+        if th["rays"] > 0 and not self.apoiado:
             u = self.gx * 0.92 + self.gy * 0.38
             r = (np.sin(u * 0.035 + t * 0.35) * 0.5 + 0.5) ** 3 * (np.sin(u * 0.013 - t * 0.22 + 1.7) * 0.5 + 0.5)
             r *= np.clip(1 - self.gy / (self.RHl * 0.85), 0, 1) ** 1.4
@@ -559,6 +570,8 @@ class AnimatedAd:
         ultima = self.cenas[-1]
         z_glob = 1.0 + 0.075 * smooth(tn) - 0.03 * smooth((t - ultima["ini"]) / ultima["dur"])
 
+        if self.apoiado:
+            z_glob = 1.0
         # produto(s): cruza com o anterior quando a cena troca de foto
         atual = self.por_idx[cena["prod"]]
         ant = self.cenas[cena["i"] - 1] if cena["i"] > 0 else None
@@ -587,7 +600,7 @@ class AnimatedAd:
                               outline=(215, 245, 255, al), width=3)
         pc, P = self.pc, self.P
         cor = tuple(pc["color"])
-        for k in range(pc["n"]):
+        for k in range(0 if self.apoiado else pc["n"]):
             vida = pc["spanv"] / P["v"][k]
             fase = (t / vida + P["off"][k]) % 1.0
             y = pc["y0v"] - pc["spanv"] * fase
@@ -666,8 +679,8 @@ class AnimatedAd:
                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(destino)]
         with tempfile.TemporaryFile() as erro:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=erro)
-            # Não usar todos os núcleos automaticamente: preserva a responsividade do desktop.
-            n = max(1, min(int(workers or 1), 2, self.total))
+            # Até 4 processos quando o chamador pedir.
+            n = max(1, min(int(workers or 1), 4, self.total))
             pool = None
             try:
                 if n > 1 and "fork" in mp.get_all_start_methods():

@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
+from engine import cutout_ia
+
 MODOS_RECORTE = {
     "Automático (detecta fundo branco)": "auto",
     "Sempre remover o fundo branco": "sempre",
@@ -135,6 +137,35 @@ def foto_arredondada(img: Image.Image, raio_frac: float = 0.05) -> Image.Image:
     return rgba
 
 
+def limpar_vaos(rgba: Image.Image) -> Image.Image:
+    """Apaga o branco preso em vãos (arco de fone, entre as pernas), que o preenchimento pelas bordas não
+    alcança. Só some o que é branco puro E a IA considera fundo, para não furar produto branco."""
+    arr = np.asarray(rgba)
+    opaco = arr[..., 3] > 200
+    branco = opaco & (arr[..., :3].min(axis=2) >= 244)
+    if branco.sum() < 0.03 * max(1, opaco.sum()):
+        return rgba
+    m = cutout_ia.mascara(rgba)
+    if m is None:
+        return rgba
+    furos = branco & (np.asarray(m) < 64)
+    alfa = arr[..., 3].copy()
+    alfa[furos] = 0
+    saida = rgba.copy()
+    saida.putalpha(Image.fromarray(alfa))
+    return saida
+
+
+def recortar_com_ia(img: Image.Image) -> Image.Image | None:
+    """Recorte de foto com fundo complexo; None se a IA não estiver disponível ou o resultado for ruim."""
+    m = cutout_ia.mascara(img)
+    if m is None or not cutout_ia.mascara_confiavel(m):
+        return None
+    rgba = img.convert("RGBA")
+    rgba.putalpha(m)
+    return rgba.crop(m.point(lambda v: 255 if v > 24 else 0).getbbox())
+
+
 def preparar_produto(caminho: str | Path, modo: str = "auto", tolerancia: int = 28) -> tuple[Image.Image, str]:
     """Devolve (imagem RGBA do produto, 'recorte' ou 'foto' conforme o que foi usado)."""
     img = ImageOps.exif_transpose(Image.open(caminho))
@@ -143,10 +174,15 @@ def preparar_produto(caminho: str | Path, modo: str = "auto", tolerancia: int = 
         return foto_arredondada(img), "foto"
     if modo == "sempre" or fundo_parece_branco(img):
         try:
-            return aparar_reflexo_claro(aparar_reflexo_base(recortar_produto(img, tolerancia))), "recorte"
+            rgba = aparar_reflexo_claro(aparar_reflexo_base(recortar_produto(img, tolerancia)))
+            return limpar_vaos(rgba), "recorte"
         except RuntimeError:
             if modo == "sempre":
                 raise
+    if modo == "auto":
+        rgba = recortar_com_ia(img)
+        if rgba is not None:
+            return rgba, "recorte"
     return foto_arredondada(img), "foto"
 
 

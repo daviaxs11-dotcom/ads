@@ -1,5 +1,8 @@
 """Geração local de vídeos promocionais verticais com FFmpeg."""
+import os
+import logging
 import shutil
+import time
 import subprocess
 import tempfile
 import uuid
@@ -410,6 +413,26 @@ def preview_frame(product, caption="", template_id="editorial", coupon=None):
 
 
 
+def _cenario_flux(photos, campaign, product, warnings):
+    """(fundos, apoiado). Sem FLUX instalado, ou com FASHION_FLUX=0, devolve (None, False)."""
+    if os.getenv("FASHION_FLUX", "1") == "0":
+        return None, False
+    from ai.cenario_produto import cenarios_de_apoio
+    from engine.animated_renderer import plan
+    from engine.cutout import cor_dominante, preparar_produto
+    from engine.pronto import _fundos_flux
+
+    usadas = [preparar_produto(f) for f in photos[:len(campaign["scenes"])]]
+    # só apoia na superfície se todas as fotos usadas foram recortadas (foto retangular ficaria estranha)
+    cenas = cenarios_de_apoio(product["name"]) if all(m == "recorte" for _, m in usadas) else ()
+    p = plan(campaign, product, "auto")
+    fundos = _fundos_flux(p["tema"], p["cores"], "Vertical 9:16 (Reels/Shorts)", len(campaign["scenes"]),
+                          cor_dominante(usadas[0][0]), lambda *_: None, warnings, cenas)
+    if fundos is None and warnings:
+        logging.getLogger(__name__).warning(warnings[-1])
+    return fundos, bool(fundos and cenas)
+
+
 def generate_product_video(product, caption="", duration=20, output=None,
                            template_id="editorial", music_path=None, coupon=None):
     """Gera o vídeo com o motor animado do Estúdio IA; áudio continua sob controle do Fashion Ads."""
@@ -446,6 +469,12 @@ def generate_product_video(product, caption="", duration=20, output=None,
         "price": str(product.get("price") or ""),
     }
 
+    marca = [time.time()]
+
+    def etapa(nome):
+        print(f"[tempo] {nome}: {time.time() - marca[0]:.0f} s", flush=True)
+        marca[0] = time.time()
+
     # Qwen3:4b decide nicho, público, conceito, direção visual, paleta e cenas.
     campaign, origin, warnings = gerar_roteiro(
         studio_product,
@@ -457,16 +486,24 @@ def generate_product_video(product, caption="", duration=20, output=None,
     if caption:
         campaign["social_caption"] = str(caption)
 
+    etapa(f"roteiro ({origin})")
+    fundos, apoio = _cenario_flux(photos, campaign, studio_product, warnings)
+    etapa("recorte e cenário")
+
     ad = AnimatedAd(
         photos,
         campaign,
         studio_product,
         "Vertical 9:16 (Reels/Shorts)",
-        fps=30,
+        fps=24,
         theme="auto",
         cutout_mode="auto",
+        backgrounds=fundos,
+        apoiado=apoio,
     )
-    ad.render(output, workers=1)
+    etapa("preparo das fotos")
+    ad.render(output, workers=min(4, os.cpu_count() or 1))
+    etapa("renderização dos quadros")
 
     if not output.is_file() or output.stat().st_size == 0:
         raise RuntimeError("O novo motor não criou um MP4 válido.")
@@ -474,5 +511,7 @@ def generate_product_video(product, caption="", duration=20, output=None,
     # Importante: o Estúdio entrega vídeo mudo. A escolha e a mixagem musical
     # pertencem exclusivamente ao Fashion Ads Manager.
     if music_path:
-        return _add_music_to_video(output, music_path, duration)
+        final = _add_music_to_video(output, music_path, duration)
+        etapa("música")
+        return final
     return str(output)

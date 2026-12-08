@@ -6,7 +6,7 @@ import unicodedata
 import logging
 from pathlib import Path
 
-from modules import llm
+from modules import llm, trends
 from modules.text_clean import strip_marketplace_boilerplate
 from modules.images import split_images
 
@@ -204,6 +204,7 @@ def generate_platform_captions(product, include_price=True, hashtags=True, provi
     if (product.get('ml_url') or '').strip():
         preferences += (' Inclua em cada texto o link do produto, copiado exatamente como informado '
                         '(sem alterar nenhum caractere), perto do final.')
+    tendencias = trends.bloco_prompt(product.get('title') or '', PLATFORMS)
     prompt = f'''Você é um estrategista de marketing de performance e copywriter especializado em comércio eletrônico no Brasil.
 
 Seu objetivo é atrair pessoas com intenção real de comprar o produto, não apenas pessoas que interagem por curiosidade.
@@ -217,6 +218,8 @@ ANALISE O PRODUTO ANTES DE ESCREVER:
 
 DADOS DO PRODUTO:
 {facts}
+
+{tendencias}
 
 PALAVRAS-CHAVE:
 - Priorize o nome do produto e termos específicos de sua categoria.
