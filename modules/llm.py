@@ -12,7 +12,7 @@ import requests
 from modules.db import secret, setting
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
-DEFAULT_OLLAMA_MODEL = "qwen3:4b"
+DEFAULT_OLLAMA_MODEL = "llama3.2:3b"
 GEMINI_MODEL = "gemini-3.5-flash"
 PROVIDERS = ("ollama", "gemini")
 

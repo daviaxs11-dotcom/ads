@@ -13,9 +13,6 @@ Etapas (cada uma com plano B, para o processo nunca parar no meio):
 from __future__ import annotations
 
 import json
-import os
-import logging
-import random
 import shutil
 import subprocess
 import tempfile
@@ -59,12 +56,11 @@ def _faixa(progresso: Progresso, ini: float, fim: float) -> Callable[[int, int],
 
 
 def _fundos_flux(tema: str, cores: dict, formato: str, n_cenas: int, cor_prod, progresso: Progresso,
-                 avisos: list[str], cenas_apoio: tuple[str, ...] = ()) -> list[str] | None:
+                 avisos: list[str]) -> list[str] | None:
     """Gera o cenário com FLUX. Qualquer problema vira aviso e o chamador segue com o cenário por código."""
     try:
-        from ai import acervo, flux_client as fx
-        from ai.cenario_produto import prompt_apoio
-        from ai.background_prompt import montar_prompt, sortear_cenario
+        from ai import flux_client as fx
+        from ai.background_prompt import montar_prompt
         cli, mods = fx.achar_cli(), fx.achar_modelos()
         cfg = fx.FluxConfig(cli=cli, diffusion=mods["diffusion"], vae=mods["vae"], clip_l=mods["clip_l"],
                             t5xxl=mods["t5xxl"])
@@ -73,27 +69,14 @@ def _fundos_flux(tema: str, cores: dict, formato: str, n_cenas: int, cor_prod, p
             avisos.append("FLUX não configurado (" + " ".join(problemas) + ") — usei o cenário animado padrão.")
             return None
         w, h = fx.TAMANHOS.get(formato, fx.TAMANHOS["Vertical 9:16 (Reels/Shorts)"])["final"]
-        cena_apoio = random.choice(cenas_apoio) if cenas_apoio else ""
-        indice = fx.BACKGROUNDS_DIR / "acervo.json"
-        chave = f"{w}x{h}|{cena_apoio or tema}"
-        caminho = acervo.sortear_pronto(indice, chave)
-        if caminho is None:
-            if cena_apoio:
-                prompt = prompt_apoio(cena_apoio, formato_largo=w > h)
-            else:
-                cenario = sortear_cenario(tema, fx.BACKGROUNDS_DIR / "historico_cenarios.json")
-                prompt = montar_prompt(tema, cores, formato_largo=w > h, cor_produto=cor_prod, cenario=cenario)
+        prompt = montar_prompt(tema, cores, formato_largo=w > h, cor_produto=cor_prod)
 
-            def log(linha: str, passo, total) -> None:
-                if passo and total:
-                    progresso(0.30 + 0.20 * passo / total, f"FLUX gerando cenário {passo}/{total}")
+        def log(linha: str, passo, total) -> None:
+            if passo and total:
+                progresso(0.30 + 0.20 * passo / total, f"FLUX gerando cenário {passo}/{total}")
 
-            caminho, segundos = fx.gerar_fundo(cfg, prompt, w, h, steps=4, seed=random.randrange(1, 2**31),
-                                               escala=float(os.getenv("FASHION_FLUX_ESCALA", "0.5")), progress=log)
-            logging.getLogger(__name__).warning("FLUX levou %.0f s", segundos)
-            acervo.guardar(indice, chave, caminho)
-        caminho = Path(caminho)
-        extras = [] if cenas_apoio else fx.derivar_variacoes(caminho, max(0, n_cenas - 1))  # recorte moveria a mesa
+        caminho, _ = fx.gerar_fundo(cfg, prompt, w, h, steps=4, seed=42, escala=0.75, progress=log)
+        extras = fx.derivar_variacoes(caminho, max(0, n_cenas - 1))
         return [str(caminho)] + [str(e) for e in extras]
     except Exception as e:
         avisos.append(f"Cenário FLUX falhou ({str(e).splitlines()[0][:140]}) — usei o cenário animado padrão.")

@@ -18,6 +18,23 @@ _sessao = None
 _cache: dict[str, Image.Image] = {}
 
 
+def _nova_sessao(new_session):
+    """Sessão do rembg limitada a poucos núcleos (por padrão ele usa todos e trava a máquina)."""
+    try:
+        from config import RECORTE_THREADS as n
+    except ImportError:
+        n = 3
+    os.environ.setdefault("OMP_NUM_THREADS", str(n))
+    try:
+        import onnxruntime as ort
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = n
+        opts.inter_op_num_threads = 1
+        return new_session(MODELO, sess_opts=opts)
+    except TypeError:                       # versão do rembg sem sess_opts: vale o OMP_NUM_THREADS
+        return new_session(MODELO)
+
+
 def mascara(img: Image.Image) -> Image.Image | None:
     """Máscara 'L' do tamanho da imagem (255 = produto) ou None se a IA não estiver disponível."""
     global _sessao
@@ -30,7 +47,7 @@ def mascara(img: Image.Image) -> Image.Image | None:
     try:
         from rembg import new_session, remove
         if _sessao is None:
-            _sessao = new_session(MODELO)
+            _sessao = _nova_sessao(new_session)
         saida = remove(rgb, session=_sessao, only_mask=True).convert("L")
     except (Exception, SystemExit) as e:       # rembg encerra o processo se faltar o onnxruntime
         logger.warning("Recorte com IA indisponível: %s", e)
