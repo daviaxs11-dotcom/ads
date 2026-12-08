@@ -7,6 +7,9 @@ Fluxo (tudo pelo chat pessoal do número conectado):
   3. Para cada produto ele devolve uma prévia (foto + textos com o ID de cada anúncio).
   4. Você decide em massa:  APROVAR TUDO · APROVAR TUDO MENOS 41 45 · APROVAR 41-45 · REPROVAR 44
 
+Variante: INICIAR PROGRAMA MEME (modules/meme_workflow.py) usa a mesma fila, mas insere um anúncio de 5s
+em um vídeo baixado e exige aprovação da prévia antes de publicar.
+
 Este módulo não conhece o WAHA: quem chama passa a função `send(chat_id, texto)`.
 """
 import json
@@ -43,6 +46,8 @@ HELP = (
     '🤖 *Comandos do lote*\n\n'
     '🔗 Envie links do Mercado Livre (vários, juntos ou separados): eles entram na fila e nada é processado ainda.\n'
     '▶️ *INICIAR PROGRAMA*: processa a fila comum de produtos.\n'
+    '🎬 *INICIAR PROGRAMA MEME*: pede o link de um vídeo, pergunta em qual minuto entra o anúncio de 5s, '
+    'insere em todos os produtos da fila e manda a prévia para aprovação · *CANCELAR PROGRAMA MEME*: desistir.\n'
     '🎟️ Depois de cadastrar um cupom, responda SIM para montar um lote com ele; envie links e use *INICIAR LOTE COM CUPOM*.\n'
     '📋 *FILA*: ver fila comum · *FILA CUPOM*: ver lote de cupons · *CANCELAR LOTE CUPOM*: limpar lote de cupom\n\n'
     '⚙️ *CANAIS 1,2,5*: Facebook, Instagram e YouTube (canais usados nos anúncios com cupom).\n'
@@ -472,6 +477,10 @@ def handle_command(chat_id, body, send):
         _set_coupon_batch_state(chat_id, None)
         _say(send, chat_id, f'🧹 Lote com cupom cancelado. {count} produto(s) removido(s) da fila.')
         return True
+    if re.fullmatch(r'INICIAR (O )?PROGRAMA MEME[ .!]*', n):
+        from modules import meme_workflow
+        meme_workflow.start(chat_id, send)
+        return True
     if re.fullmatch(r'INICIAR (O )?PROGRAMA[ .!]*', n):
         start_batch(chat_id, send)
         return True
@@ -502,8 +511,8 @@ def handle_command(chat_id, body, send):
 
 
 # ---------------------------------------------------------------- processamento
-def start_batch(chat_id, send, coupon_only=False):
-    """Dispara o lote comum ou o lote associado a cupons em segundo plano."""
+def start_batch(chat_id, send, coupon_only=False, meme=None):
+    """Dispara o lote comum, o lote com cupom ou o programa meme (`meme`) em segundo plano."""
     with _lock:
         if _state['running']:
             _say(send, chat_id, f'▶️ Já há um lote em andamento ({_state["done"]}/{_state["total"]}). '
@@ -534,8 +543,13 @@ def start_batch(chat_id, send, coupon_only=False):
         _state.update(running=True, done=0, total=len(rows))
         if coupon_only:
             _set_coupon_batch_state(chat_id, None)
-    thread = threading.Thread(target=_run_batch, args=(chat_id, batch_id, rows, send), daemon=True,
-                              name='whatsapp-coupon-batch' if coupon_only else 'whatsapp-batch')
+    if meme:
+        from modules import meme_workflow
+        thread = threading.Thread(target=meme_workflow.run_batch, args=(chat_id, batch_id, rows, send, meme),
+                                  daemon=True, name='whatsapp-meme-batch')
+    else:
+        thread = threading.Thread(target=_run_batch, args=(chat_id, batch_id, rows, send), daemon=True,
+                                  name='whatsapp-coupon-batch' if coupon_only else 'whatsapp-batch')
     thread.start()
     return thread
 
@@ -589,11 +603,12 @@ def _mark(qid, status, note='', batch_id=None, product_id=None, pub_ids=None):
 
 
 
-def _process_item(chat_id, row, index, total, cfg, batch_id, send, slot=0):
-    qid, url = row['id'], row['url']
-    _mark(qid, RUNNING, batch_id=batch_id)
-    warnings = []
+def import_product(url):
+    """Reaproveita o produto já cadastrado para o link ou importa do Mercado Livre.
 
+    Devolve (id_do_produto, lista_de_avisos). Usado pelo lote comum e pelo programa meme.
+    """
+    warnings = []
     existing = query(
         "SELECT * FROM products WHERE ml_url=? AND status='Ativo' ORDER BY id DESC LIMIT 1",
         (url,)
@@ -629,6 +644,13 @@ def _process_item(chat_id, row, index, total, cfg, batch_id, send, slot=0):
             description=data.get('description') or '',
             images=join_images(paths),
         ))
+    return pid, warnings
+
+
+def _process_item(chat_id, row, index, total, cfg, batch_id, send, slot=0):
+    qid, url = row['id'], row['url']
+    _mark(qid, RUNNING, batch_id=batch_id)
+    pid, warnings = import_product(url)
 
     p = product(pid)
 

@@ -19,7 +19,7 @@ from modules.db import (
 )
 from modules.images import IMG_DIR, join_images, split_images
 from modules.mercadolivre import fetch_product
-from modules import whatsapp_batch as batch
+from modules import meme_workflow, whatsapp_batch as batch
 
 logger = logging.getLogger('fashion_ads_whatsapp_intake')
 
@@ -739,6 +739,10 @@ def _process_message(event):
     body = (payload.get('body') or '').strip()
 
     if _handle_coupon_command(chat_id, body):
+        return
+
+    # Programa meme: link do vídeo e minuto do anúncio (só quando há conversa em andamento).
+    if _batch_mode() and meme_workflow.handle_reply(chat_id, body, _send):
         return
 
     if batch.handle_coupon_batch_reply(chat_id, body, _send):

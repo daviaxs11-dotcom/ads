@@ -83,6 +83,7 @@ def enqueue_missing_video_jobs():
         "SELECT DISTINCT p.id FROM products p "
         "JOIN publications x ON x.product_id=p.id "
         "WHERE p.status='Ativo' AND x.media_type='video' AND x.coupon_id IS NULL "
+        "AND COALESCE(x.workflow,'')<>'meme' "
         "AND x.channel IN ('Facebook','Instagram','YouTube') "
         "AND x.status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha') "
         "ORDER BY p.id"
@@ -105,6 +106,7 @@ def enqueue_missing_video_jobs():
         pubs = query(
             "SELECT status,media_path,approval_sent_at FROM publications "
             "WHERE product_id=? AND media_type='video' AND coupon_id IS NULL "
+            "AND COALESCE(workflow,'')<>'meme' "
             "AND channel IN ('Facebook','Instagram','YouTube') "
             "AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha')",
             (pid,),
@@ -190,6 +192,7 @@ def _process_product(pid):
     pubs = query(
         "SELECT * FROM publications WHERE product_id=? "
         "AND media_type='video' AND coupon_id IS NULL "
+        "AND COALESCE(workflow,'')<>'meme' "
         "AND channel IN ('Facebook','Instagram','YouTube') "
         "AND status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha') "
         "ORDER BY id",
@@ -390,6 +393,7 @@ def dry_run():
         "SELECT DISTINCT p.id,p.title FROM products p "
         "JOIN publications x ON x.product_id=p.id "
         "WHERE p.status='Ativo' AND x.media_type='video' AND x.coupon_id IS NULL "
+        "AND COALESCE(x.workflow,'')<>'meme' "
         "AND x.channel IN ('Facebook','Instagram','YouTube') "
         "AND x.status IN ('Rascunho','Agendado','Aguardando aprovação','Aprovado','Falha') "
         "ORDER BY p.id"

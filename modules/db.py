@@ -99,7 +99,7 @@ def init_db():
         # migração idempotente de bancos criados em versões anteriores
         cols = {r['name'] for r in c.execute('PRAGMA table_info(publications)')}
         for col in ('claimed_at', 'media_path', 'media_type', 'approval_sent_at', 'music_recommendation',
-                    'video_options'):
+                    'video_options', 'workflow'):
             if col not in cols:
                 c.execute(f'ALTER TABLE publications ADD COLUMN {col} TEXT')
         if 'coupon_id' not in cols:
