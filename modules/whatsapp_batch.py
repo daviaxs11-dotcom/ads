@@ -7,7 +7,7 @@ Fluxo (tudo pelo chat pessoal do número conectado):
   3. Para cada produto ele devolve uma prévia (foto + textos com o ID de cada anúncio).
   4. Você decide em massa:  APROVAR TUDO · APROVAR TUDO MENOS 41 45 · APROVAR 41-45 · REPROVAR 44
 
-Variante: INICIAR PROGRAMA MEME (modules/meme_workflow.py) usa a mesma fila, mas insere um anúncio de 5s
+Variante: INICIAR PROGRAMA MEME (modules/meme_workflow.py) usa a mesma fila, mas insere um anúncio de 20s
 em um vídeo baixado e exige aprovação da prévia antes de publicar.
 
 Este módulo não conhece o WAHA: quem chama passa a função `send(chat_id, texto)`.
@@ -46,7 +46,7 @@ HELP = (
     '🤖 *Comandos do lote*\n\n'
     '🔗 Envie links do Mercado Livre (vários, juntos ou separados): eles entram na fila e nada é processado ainda.\n'
     '▶️ *INICIAR PROGRAMA*: processa a fila comum de produtos.\n'
-    '🎬 *INICIAR PROGRAMA MEME*: pede o link de um vídeo, pergunta em qual minuto entra o anúncio de 5s, '
+    '🎬 *INICIAR PROGRAMA MEME*: pede o link de um vídeo, pergunta em qual minuto entra o anúncio de 20s, '
     'insere em todos os produtos da fila e manda a prévia para aprovação · *CANCELAR PROGRAMA MEME*: desistir.\n'
     '🎟️ Depois de cadastrar um cupom, responda SIM para montar um lote com ele; envie links e use *INICIAR LOTE COM CUPOM*.\n'
     '📋 *FILA*: ver fila comum · *FILA CUPOM*: ver lote de cupons · *CANCELAR LOTE CUPOM*: limpar lote de cupom\n\n'

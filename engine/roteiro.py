@@ -21,9 +21,12 @@ _PLACEHOLDERS = {normalize(p) for p in (
     "instrução visual simples", "chamada curta", "legenda curta", "abertura", "apresentar o produto",
     "encerrar e vender", "nicho", "público em poucas palavras", "...", "-", "n/a")}
 _GENERICOS = {"perfume", "kit", "produto", "novo", "original", "oferta", "promocao", "promoção"}
-_RESTRICOES = ("Escreva em português do Brasil. Cada on_screen_text com no máximo 7 palavras. "
-               "Use apenas características que aparecem na descrição; não invente números, selos nem promessas. "
-               "Não coloque o preço nas cenas 1 e 2.")
+_RESTRICOES_BASE = ("Escreva em português do Brasil. Cada on_screen_text com no máximo 7 palavras. "
+                    "Use apenas características que aparecem na descrição; não invente números, selos nem promessas. ")
+_RESTRICOES = _RESTRICOES_BASE + "Não coloque o preço nas cenas 1 e 2."
+# price_first: o preço é desenhado à parte (sprite) já na abertura; o texto das cenas continua sem preço
+_RESTRICOES_PRECO_ABERTURA = _RESTRICOES_BASE + "Não escreva o preço nos textos das cenas: ele é exibido à parte, já na abertura."
+
 
 
 # --------------------------------------------------------------------------------------
@@ -255,8 +258,12 @@ def validar_e_reparar(campanha: dict | None, produto: dict, duracao: int) -> tup
 # --------------------------------------------------------------------------------------
 def gerar_roteiro(produto: dict, duracao: int, formato: str = "Vertical 9:16", usar_ia: bool = True,
                   modelo: str = "", tentativas: int = 2,
-                  log: Callable[[str], None] | None = None) -> tuple[dict, str, list[str]]:
-    """Devolve (roteiro, origem 'qwen'|'local', avisos). Nunca levanta erro por falha da IA."""
+                  log: Callable[[str], None] | None = None,
+                  price_first: bool = False) -> tuple[dict, str, list[str]]:
+    """Devolve (roteiro, origem 'qwen'|'local', avisos). Nunca levanta erro por falha da IA.
+
+    price_first=True marca o roteiro (`price_first`) para o renderizador mostrar o preço já na cena 1.
+    """
     avisos: list[str] = []
     prod = dict(produto)
     prod["description"] = _limpa(prod.get("description", ""))[:900]      # contexto do Qwen é curto (2048)
@@ -271,16 +278,19 @@ def gerar_roteiro(produto: dict, duracao: int, formato: str = "Vertical 9:16", u
             if not escolhido:
                 avisos.append("Ollama está ativo, mas sem modelo Qwen instalado; usei o roteiro local.")
             else:
-                prompt = director_prompt(prod, duracao, formato, _RESTRICOES)
+                prompt = director_prompt(prod, duracao, formato,
+                                         _RESTRICOES_PRECO_ABERTURA if price_first else _RESTRICOES)
                 for n in range(1, tentativas + 1):
                     if log:
                         log(f"Qwen escrevendo o roteiro (tentativa {n}/{tentativas})...")
                     dados = extrair_json(ollama_client.generate(escolhido, prompt))
                     if dados and dados.get("scenes"):
                         roteiro, av = validar_e_reparar(dados, produto, duracao)
+                        roteiro["price_first"] = bool(price_first)
                         return roteiro, "qwen", avisos + av
                     avisos.append(f"Tentativa {n}: o Qwen não devolveu um JSON válido.")
         except Exception as e:                     # Ollama desligado, rede, timeout etc.
             avisos.append(f"Ollama indisponível ({e.__class__.__name__}); usei o roteiro local.")
     roteiro, av = validar_e_reparar(roteiro_local(produto, duracao), produto, duracao)
+    roteiro["price_first"] = bool(price_first)
     return roteiro, "local", avisos + av

@@ -4,12 +4,16 @@ Fluxo (tudo pelo chat pessoal do WhatsApp):
   1. Você envia os links do Mercado Livre como sempre (eles entram na fila comum).
   2. Você envia  INICIAR PROGRAMA MEME  em vez de  INICIAR PROGRAMA.
   3. O programa pede o link do vídeo, baixa (yt-dlp) e devolve título, duração e tamanho.
-  4. Ele pergunta em qual minuto entra o anúncio de 5 s. Você responde (2, 2:30, 1min30, fim...).
-  5. Para cada produto do lote: gera o anúncio de 5 s, insere no vídeo baixado, cria os textos
+  4. Ele pergunta em qual minuto entra o anúncio de 20 s. Você responde (2, 2:30, 1min30, fim...).
+  5. Para cada produto do lote: gera o anúncio de 20 s, insere no vídeo baixado, cria os textos
      e manda uma PRÉVIA para aprovação. Nada é publicado antes de você aprovar.
   6. APROVAR / REPROVAR funcionam como no lote comum; depois disso o agendador publica normalmente.
 
-O anúncio de 5 s é um trecho do vídeo do próprio produto (o mesmo MP4 que o fluxo normal gera).
+O anúncio de 20 s é sempre a ABERTURA de um vídeo novo do produto, gerado com o preço logo no início
+e sem trilha. Ele COBRE a imagem do meme por 20 s a partir do minuto escolhido, e o ÁUDIO ORIGINAL DO
+MEME CONTINUA TOCANDO sem corte durante o anúncio. Se o meme acabar antes de o anúncio terminar (pouco
+vídeo depois do minuto escolhido), o resto do anúncio segue SEM ÁUDIO. Depois do anúncio o vídeo TERMINA:
+o final é meme (até o minuto escolhido) + anúncio de 20 s, e o resto do meme é descartado.
 Este módulo não conhece o WAHA para texto: quem chama passa `send(chat_id, texto)`.
 """
 import json
@@ -29,11 +33,11 @@ from modules.images import split_images
 
 logger = logging.getLogger('vitrine_meme_workflow')
 
-AD_SECONDS = 5.0                      # duração do anúncio inserido
+AD_SECONDS = 20.0                     # duração padrão do anúncio (vídeo do produto: 15 a 30 s)
 MAX_MEME_MINUTES = 60                 # limite do vídeo baixado (evita downloads gigantes)
 STATE_TTL = 2 * 3600                  # conversa pendente expira em 2 h
 SEND_LIMIT = 14 * 1024 * 1024         # acima disso o WhatsApp recusa: manda só um trecho de prévia
-PREVIEW_BEFORE, PREVIEW_AFTER = 4.0, 4.0
+PREVIEW_BEFORE = 4.0
 VIDEO_DIR = (BASE / 'data' / 'videos').resolve()
 MEME_DIR = VIDEO_DIR / 'meme'         # dentro de data/videos: passa nas validações do agendador
 
@@ -77,8 +81,8 @@ def parse_time(text, duration=None):
     """
     n = _norm(text)
     n = re.sub(r'\b(NO|NA|AOS|AO|EM|NOS|PARA|VIDEO)\b', ' ', n)
-    n = re.sub(r'\bMINUTOS?\b(?=\s*\d)', ' ', n)
     n = re.sub(r'\s+', ' ', n).strip()
+    n = re.sub(r'^MINUTOS?\s+(?=\d)', '', n)
     seconds = None
     if n in ('FIM', 'FINAL', 'O FIM', 'O FINAL'):
         if not duration:
@@ -91,7 +95,7 @@ def parse_time(text, duration=None):
         a, b, c = int(m.group(1)), int(m.group(2)), m.group(3)
         if b > 59 or (c is not None and int(c) > 59):
             raise ValueError('Tempo inválido. Use minutos:segundos, por exemplo 2:30.')
-        seconds = a * 3600 + b * 60 + int(c) if c is not None else a * 60 + b
+        seconds = float(a * 3600 + b * 60 + int(c) if c is not None else a * 60 + b)
     if seconds is None:
         m = re.fullmatch(r'(\d+(?:[.,]\d+)?)\s*(?:MINUTOS?|MIN|M)\s*(?:E\s*)?(?:(\d{1,2})\s*(?:SEGUNDOS?|SEG|S)?)?', n)
         if m:
@@ -151,16 +155,6 @@ def probe(path):
             'size': Path(path).stat().st_size}
 
 
-def measure_lufs(path, default=-16.0):
-    """Sonoridade integrada (LUFS) do áudio do vídeo, limitada a uma faixa razoável. Só decodifica o áudio."""
-    r = subprocess.run(['ffmpeg', '-nostats', '-v', 'info', '-i', str(path), '-vn', '-af', 'ebur128', '-f', 'null', '-'],
-                       capture_output=True, text=True, timeout=1800)
-    m = re.search(r'Integrated loudness:\s*\n\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS', r.stderr or '')
-    if r.returncode or not m:
-        return default
-    return round(min(-12.0, max(-24.0, float(m.group(1)))), 1)
-
-
 def _segment(src, start, dur, w, h, out, has_audio):
     """Recorta [start, start+dur] do vídeo, ajustado ao quadro WxH (barras se a proporção diferir)."""
     vf = (f'scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,'
@@ -177,57 +171,63 @@ def _segment(src, start, dur, w, h, out, has_audio):
 
 
 def prepare_meme(src, minute, workdir):
-    """Codifica UMA vez as duas metades do vídeo (antes e depois do ponto do anúncio).
+    """Codifica UMA vez o trecho do meme que vem ANTES do anúncio (o vídeo termina no anúncio).
 
-    Depois disso, cada produto só precisa codificar o anúncio de 5 s e juntar por cópia.
+    O anúncio sempre tem `AD_SECONDS` e começa exatamente no minuto pedido: a imagem vem do anúncio e o
+    áudio, do próprio meme (ver make_ad_clip). Tudo o que viria depois é descartado. Se o meme acabar antes
+    de o anúncio terminar, o final do anúncio fica sem áudio (`audio_s` = segundos com áudio do meme).
     """
     info = probe(src)
     w, h = info['width'] // 2 * 2, info['height'] // 2 * 2
     minute = min(max(0.0, float(minute)), info['duration'])
     work = Path(workdir)
     work.mkdir(parents=True, exist_ok=True)
-    head = tail = None
+    head = None
     if minute > 0.05:
         head = _segment(src, 0, minute, w, h, work / 'head.mp4', info['audio'])
-    if info['duration'] - minute > 0.05:
-        tail = _segment(src, minute, info['duration'] - minute, w, h, work / 'tail.mp4', info['audio'])
-    lufs = measure_lufs(src) if info['audio'] else -16.0
-    return {'head': head, 'tail': tail, 'w': w, 'h': h, 'minute': minute, 'duration': info['duration'],
-            'lufs': lufs}
+    audio_s = min(AD_SECONDS, max(0.0, info['duration'] - minute)) if info['audio'] else 0.0
+    return {'head': head, 'w': w, 'h': h, 'minute': round(minute, 2), 'duration': info['duration'],
+            'src': str(src), 'audio': info['audio'], 'ad_len': round(AD_SECONDS, 2), 'audio_s': round(audio_s, 2)}
 
 
-def make_ad_clip(src, w, h, out, offset=0.0, seconds=AD_SECONDS, loudness=-16.0):
-    """Trecho de `seconds` do vídeo do produto, no quadro WxH.
+def make_ad_clip(src, prepared, out, offset=0.0):
+    """Anúncio de `prepared['ad_len']` s: imagem do vídeo do produto + ÁUDIO ORIGINAL DO MEME.
 
-    Vertical dentro de vídeo horizontal (ou o contrário): fundo desfocado em vez de barras pretas.
-    O trecho comercial fica sem áudio; o áudio original do meme é mantido antes e depois dele.
+    A imagem sai de `src` (vídeo do produto, a partir de `offset`) no quadro WxH do meme; vertical dentro de
+    vídeo horizontal (ou o contrário) usa fundo desfocado em vez de barras pretas. O áudio é o do meme na
+    mesma janela de tempo, então o som segue contínuo por baixo do anúncio. Quando o meme acaba antes do
+    anúncio (ou não tem áudio), o restante do anúncio fica sem áudio.
     """
+    w, h = prepared['w'], prepared['h']
+    seconds = prepared['ad_len']
     info = probe(src)
     offset = min(max(0.0, offset), max(0.0, info['duration'] - 0.5))
-    seconds = round(min(seconds, info['duration'] - offset), 2)
-    if seconds < 1:
-        raise RuntimeError('O vídeo do produto é curto demais para extrair o anúncio.')
+    if info['duration'] - offset < seconds - 0.05:
+        raise RuntimeError('O vídeo do produto é curto demais para cobrir o anúncio.')
     same_shape = abs(info['width'] / info['height'] - w / h) < 0.02
     if same_shape:
-        graph = (f'[0:v:0]scale={w}:{h},setsar=1,fps=30,format=yuv420p[v]')
+        graph = f'[0:v:0]scale={w}:{h},setsar=1,fps=30,format=yuv420p[v]'
     else:
         graph = (f'[0:v:0]split=2[a][b];'
                  f'[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=20:5[bg];'
                  f'[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];'
                  f'[bg][fg]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2,setsar=1,fps=30,format=yuv420p[v]')
-    fades = f'afade=t=in:st=0:d=0.15,afade=t=out:st={max(0.0, seconds - 0.3):.2f}:d=0.3,apad'
     cmd = ['ffmpeg', '-y', '-v', 'error', '-ss', f'{offset:.3f}', '-t', f'{seconds:.3f}', '-i', str(src)]
-    # O trecho comercial é sempre silencioso. Mantemos uma faixa de silêncio para
-    # que o concat seja compatível com as partes do meme, cujo áudio original continua.
-    cmd += ['-f', 'lavfi', '-t', f'{seconds:.3f}', '-i', 'anullsrc=r=44100:cl=stereo',
-            '-filter_complex', graph, '-map', '[v]', '-map', '1:a:0']
+    if prepared['audio'] and prepared['audio_s'] > 0.05:
+        cmd += ['-ss', f'{prepared["minute"]:.3f}', '-t', f'{prepared["audio_s"]:.3f}', '-i', prepared['src']]
+        graph += ';[1:a:0]aresample=44100,aformat=channel_layouts=stereo,apad[a]'
+        audio_map = '[a]'
+    else:
+        cmd += ['-f', 'lavfi', '-t', f'{seconds:.3f}', '-i', 'anullsrc=r=44100:cl=stereo']
+        audio_map = '1:a:0'
+    cmd += ['-filter_complex', graph, '-map', '[v]', '-map', audio_map]
     _run(cmd + _ENCODE + ['-t', f'{seconds:.3f}', str(out)])
     return Path(out), seconds
 
 
 def compose(prepared, ad_clip, out):
-    """head + anúncio + tail por cópia (sem recodificar). Confere a duração do resultado."""
-    parts = [p for p in (prepared['head'], ad_clip, prepared['tail']) if p]
+    """meme até o anúncio + anúncio, por cópia (sem recodificar). O vídeo termina no anúncio."""
+    parts = [p for p in (prepared['head'], ad_clip) if p]
     listing = Path(out).with_suffix('.txt')
     listing.write_text(''.join("file '{}'\n".format(str(Path(p).resolve()).replace("'", "'\\''"))
                                for p in parts), 'utf-8')
@@ -244,9 +244,9 @@ def compose(prepared, ad_clip, out):
 
 
 def make_preview(final, minute, ad_seconds, out):
-    """Trecho curto e leve ao redor do anúncio, para o caso de o vídeo completo ser grande demais."""
+    """Trecho curto e leve (segundos antes do anúncio + o anúncio), se o vídeo completo for grande demais."""
     start = max(0.0, minute - PREVIEW_BEFORE)
-    length = (minute - start) + ad_seconds + PREVIEW_AFTER
+    length = (minute - start) + ad_seconds
     _run(['ffmpeg', '-y', '-v', 'error', '-ss', f'{start:.3f}', '-t', f'{length:.3f}', '-i', str(final),
           '-vf', "scale=-2:'min(480,ih)'", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28',
           '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', str(out)])
@@ -400,7 +400,9 @@ def _on_link(chat_id, body, send):
         except Exception:
             logger.exception('Não consegui devolver o vídeo baixado ao WhatsApp')
     _say(send, chat_id, f'⏱️ *Em qual minuto devo adicionar o anúncio de {int(AD_SECONDS)}s?*\n'
-         'Exemplos: *2*, *2:30*, *1min30*, *90s*, *inicio* ou *fim*.')
+         'Exemplos: *2*, *2:30*, *1min30*, *90s*, *inicio* ou *fim*.\n'
+         f'(O anúncio cobre a imagem por {int(AD_SECONDS)}s com o áudio do vídeo e o vídeo termina logo depois dele. '
+         'Se o vídeo acabar antes, o resto do anúncio segue sem áudio.)')
     return True
 
 
@@ -425,37 +427,12 @@ def _on_minute(chat_id, body, send, state):
     return True
 
 
-# ---------------------------------------------------------------- vídeo do produto (anúncio de 5 s)
-def _valid_mp4(path):
-    try:
-        p = Path(path or '').expanduser().resolve()
-        return p.is_file() and p.suffix.lower() == '.mp4' and p.stat().st_size > 0 and MEME_DIR not in p.parents
-    except OSError:
-        return False
-
-
-def _existing_product_video(pid):
-    """MP4 que o fluxo normal já gerou para o produto (nunca as montagens do programa meme)."""
-    job = query('SELECT video_path FROM video_jobs WHERE product_id=?', (pid,))
-    if job and _valid_mp4(job[0].get('video_path')):
-        return job[0]['video_path']
-    for row in query("SELECT media_path FROM publications WHERE product_id=? AND media_type='video' "
-                     "AND COALESCE(workflow,'')<>'meme' AND COALESCE(media_path,'')<>'' ORDER BY id DESC", (pid,)):
-        if _valid_mp4(row['media_path']):
-            return row['media_path']
-    return None
-
-
+# ---------------------------------------------------------------- vídeo do produto (anúncio de 20 s)
 def _generate_product_video(p, caption):
     """Gera o anúncio do produto sem trilha sonora; o meme mantém seu áudio original."""
     from modules.video_generator import generate_product_video
     return generate_product_video(product=p, caption=caption or p.get('title') or 'Confira este produto',
-                                  duration=15, template_id='editorial', music_path=None, price_first=True)
-
-
-def _ad_offset():
-    """De onde sai o trecho de 5 s: 'inicio' (padrão) ou 'fim' do vídeo do produto."""
-    return 'fim' if setting('meme_ad_trecho', 'inicio').strip().lower() == 'fim' else 'inicio'
+                                  duration=max(15, min(30, int(round(AD_SECONDS)))), template_id='editorial', music_path=None, price_first=True)
 
 
 # ---------------------------------------------------------------- lote
@@ -471,6 +448,9 @@ def run_batch(chat_id, batch_id, rows, send, meme):
              'Cada produto chega com uma prévia; *nada é publicado antes da sua aprovação*.\n\n'
              f'{wb.config_text(cfg)}\n\n🛠️ Preparando o vídeo base...')
         prepared = prepare_meme(meme['path'], meme['seconds'], work)
+        if prepared['audio_s'] < prepared['ad_len'] - 0.5 and prepared['audio']:
+            _say(send, chat_id, f'ℹ️ O vídeo acaba {fmt_time(prepared["audio_s"])} depois de '
+                 f'{fmt_time(prepared["minute"])}: o resto do anúncio de {int(AD_SECONDS)}s segue sem áudio.')
         for i, row in enumerate(rows):
             try:
                 slot = sum(1 for r in results if r['status'] == wb.READY)
@@ -483,7 +463,8 @@ def run_batch(chat_id, batch_id, rows, send, meme):
                 _say(send, chat_id, f'❌ *{i + 1}/{len(rows)}* Não consegui processar:\n{row["url"][:90]}\n'
                      f'Motivo: {note}')
             results.append(result)
-            wb._state['done'] = i + 1
+            with wb._lock:
+                wb._state['done'] = i + 1
         _say(send, chat_id, _final_summary(results))
     except Exception as exc:
         logger.exception('Erro inesperado no programa meme (lote %s)', batch_id)
@@ -536,7 +517,7 @@ def _process_item(chat_id, row, index, total, cfg, batch_id, send, slot, prepare
     execute(f"UPDATE publications SET workflow='meme' WHERE id IN ({marks})", tuple(all_ids))
     final_path = None
     try:
-        # anúncio de 5 s a partir do vídeo do produto
+        # anúncio (AD_SECONDS) a partir do vídeo do produto
         # Gera um vídeo novo para garantir que o preço apareça na abertura.
         # Vídeos antigos podem ter o preço apenas no encerramento.
         _say(send, chat_id, f'🎞️ {head}\nGerando o vídeo do produto com preço na abertura...')
@@ -546,8 +527,7 @@ def _process_item(chat_id, row, index, total, cfg, batch_id, send, slot, prepare
         # No Programa MEME, o trecho comercial é sempre a abertura do vídeo:
         # o preço aparece nos primeiros segundos, nunca em um trecho final.
         offset = 0.0
-        ad_clip, ad_seconds = make_ad_clip(source, prepared['w'], prepared['h'], pdir / 'ad.mp4', offset,
-                                            loudness=prepared.get('lufs', -16.0))
+        ad_clip, ad_seconds = make_ad_clip(source, prepared, pdir / 'ad.mp4', offset)
 
         MEME_DIR.mkdir(parents=True, exist_ok=True)
         final_path = MEME_DIR / f'meme_{batch_id}_{pid}_{int(time.time())}.mp4'
@@ -593,8 +573,8 @@ def _send_preview(chat_id, send, head, p, pub_ids, final_path, final, prepared, 
             media = make_preview(final_path, prepared['minute'], ad_seconds, pdir / 'preview.mp4')
             partial = True
         caption = (f'🎬 {head}\nVídeo final: {fmt_time(final["duration"])} · {fmt_size(final["size"])} · '
-                   f'anúncio de {int(ad_seconds)}s em {fmt_time(prepared["minute"])}'
-                   + ('\n(Prévia: trecho ao redor do anúncio; o vídeo completo é publicado.)' if partial else '')
+                   f'anúncio de {int(ad_seconds)}s em {fmt_time(prepared["minute"])} (o vídeo termina no anúncio)'
+                   + ('\n(Prévia: só o trecho perto do anúncio; o vídeo completo é publicado.)' if partial else '')
                    + f'\n\n✅ APROVAR {ids}\n❌ REPROVAR {ids}')
         waha.send_video(chat_id, str(media), caption[:1000])
     except Exception as exc:

@@ -233,7 +233,8 @@ def plan(campaign: dict, product: dict, theme: str = "auto") -> dict:
             dur = 3.0
         cenas.append(dict(duracao=dur, texto=_limpar(c.get("on_screen_text"))))
     return dict(tema=tema, cores=cores, nome=nome, descricao=descricao, cenas=cenas,
-                preco=str(product.get("price", "") or ""), cta=_limpar(campaign.get("call_to_action"), "Compre agora"))
+                preco=str(product.get("price", "") or ""), cta=_limpar(campaign.get("call_to_action"), "Compre agora"),
+                price_first=bool(campaign.get("price_first")))
 
 
 # --------------------------------------------------------------------------------------
@@ -636,11 +637,14 @@ class AnimatedAd:
                 sp.putalpha(sp.getchannel("A").point(lambda v, f=f: int(v * f)))
                 y = int(H * self.fmt["title_y"] + 34 * (1 - entra))
                 img.alpha_composite(sp, dest=((W - sp.width) // 2, max(0, y)))
-        local = t - ultima["ini"]
-        esc = min(1.0, ultima["dur"] / 2.5)
-        for sprite, pos, atraso in ((self.s_preco, self.pos_preco, 0.4), (self.s_cta, self.pos_cta, 0.9)):
+        # preço: na cena final (padrão) ou já na 1ª cena (price_first, usado no Programa MEME); chamada: sempre no fim
+        ref_preco = self.cenas[0] if self.plan.get("price_first") else ultima
+        for sprite, pos, atraso, ref in ((self.s_preco, self.pos_preco, 0.4, ref_preco),
+                                         (self.s_cta, self.pos_cta, 0.9, ultima)):
             if sprite is None or pos is None:
                 continue
+            local = t - ref["ini"]
+            esc = min(1.0, ref["dur"] / 2.5)
             f = smooth((local - atraso * esc) / 0.6)
             if f > 0.01:
                 sp = sprite.copy()
