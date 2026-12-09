@@ -411,7 +411,7 @@ def preview_frame(product, caption="", template_id="editorial", coupon=None):
 
 
 def generate_product_video(product, caption="", duration=20, output=None,
-                           template_id="editorial", music_path=None, coupon=None):
+                           template_id="editorial", music_path=None, coupon=None, price_first=False):
     """Gera o vídeo com o motor animado do Estúdio IA; áudio continua sob controle do Fashion Ads."""
     from engine.animated_renderer import AnimatedAd
     from engine.roteiro import gerar_roteiro
@@ -453,6 +453,7 @@ def generate_product_video(product, caption="", duration=20, output=None,
         "Vertical 9:16 (Reels/Shorts)",
         usar_ia=True,
         tentativas=1,
+        price_first=price_first,
     )
     if caption:
         campaign["social_caption"] = str(caption)

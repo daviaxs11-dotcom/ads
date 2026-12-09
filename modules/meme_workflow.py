@@ -200,7 +200,7 @@ def make_ad_clip(src, w, h, out, offset=0.0, seconds=AD_SECONDS, loudness=-16.0)
     """Trecho de `seconds` do vídeo do produto, no quadro WxH.
 
     Vertical dentro de vídeo horizontal (ou o contrário): fundo desfocado em vez de barras pretas.
-    O áudio é nivelado na mesma sonoridade do vídeo baixado (`loudness`, em LUFS) e entra/sai com fade curto.
+    O trecho comercial fica sem áudio; o áudio original do meme é mantido antes e depois dele.
     """
     info = probe(src)
     offset = min(max(0.0, offset), max(0.0, info['duration'] - 0.5))
@@ -217,13 +217,10 @@ def make_ad_clip(src, w, h, out, offset=0.0, seconds=AD_SECONDS, loudness=-16.0)
                  f'[bg][fg]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2,setsar=1,fps=30,format=yuv420p[v]')
     fades = f'afade=t=in:st=0:d=0.15,afade=t=out:st={max(0.0, seconds - 0.3):.2f}:d=0.3,apad'
     cmd = ['ffmpeg', '-y', '-v', 'error', '-ss', f'{offset:.3f}', '-t', f'{seconds:.3f}', '-i', str(src)]
-    if info['audio']:
-        graph += (f';[0:a:0]loudnorm=I={loudness}:TP=-1.5:LRA=11,aresample=44100,'
-                  f'aformat=channel_layouts=stereo,{fades}[a]')
-        cmd += ['-filter_complex', graph, '-map', '[v]', '-map', '[a]']
-    else:
-        cmd += ['-f', 'lavfi', '-t', f'{seconds:.3f}', '-i', 'anullsrc=r=44100:cl=stereo',
-                '-filter_complex', graph, '-map', '[v]', '-map', '1:a:0']
+    # O trecho comercial é sempre silencioso. Mantemos uma faixa de silêncio para
+    # que o concat seja compatível com as partes do meme, cujo áudio original continua.
+    cmd += ['-f', 'lavfi', '-t', f'{seconds:.3f}', '-i', 'anullsrc=r=44100:cl=stereo',
+            '-filter_complex', graph, '-map', '[v]', '-map', '1:a:0']
     _run(cmd + _ENCODE + ['-t', f'{seconds:.3f}', str(out)])
     return Path(out), seconds
 
@@ -450,19 +447,10 @@ def _existing_product_video(pid):
 
 
 def _generate_product_video(p, caption):
-    """Mesma geração do video_worker (motor animado + música da biblioteca), no menor tamanho aceito."""
-    from modules.music_library import select_music
-    from modules.music_recommender import recommend_music
+    """Gera o anúncio do produto sem trilha sonora; o meme mantém seu áudio original."""
     from modules.video_generator import generate_product_video
-    channels = ('Facebook', 'Instagram', 'YouTube')
-    try:
-        music = select_music(recommend_music(p, duration=15, goal='Venda'), channels)
-    except Exception as exc:
-        logger.warning('Produto %s: recomendação musical indisponível (%s); usando a seleção padrão.',
-                       p.get('id'), exc)
-        music = select_music({}, channels)
     return generate_product_video(product=p, caption=caption or p.get('title') or 'Confira este produto',
-                                  duration=15, template_id='editorial', music_path=music['path'])
+                                  duration=15, template_id='editorial', music_path=None, price_first=True)
 
 
 def _ad_offset():
@@ -549,15 +537,15 @@ def _process_item(chat_id, row, index, total, cfg, batch_id, send, slot, prepare
     final_path = None
     try:
         # anúncio de 5 s a partir do vídeo do produto
-        source = _existing_product_video(pid)
-        if not source:
-            _say(send, chat_id, f'🎞️ {head}\nGerando o vídeo do produto para extrair o anúncio...')
-            source = _generate_product_video(p, next(iter(selected.values()), ''))
+        # Gera um vídeo novo para garantir que o preço apareça na abertura.
+        # Vídeos antigos podem ter o preço apenas no encerramento.
+        _say(send, chat_id, f'🎞️ {head}\nGerando o vídeo do produto com preço na abertura...')
+        source = _generate_product_video(p, next(iter(selected.values()), ''))
         pdir = Path(work) / f'p{pid}'
         pdir.mkdir(parents=True, exist_ok=True)
+        # No Programa MEME, o trecho comercial é sempre a abertura do vídeo:
+        # o preço aparece nos primeiros segundos, nunca em um trecho final.
         offset = 0.0
-        if _ad_offset() == 'fim':
-            offset = max(0.0, probe(source)['duration'] - AD_SECONDS)
         ad_clip, ad_seconds = make_ad_clip(source, prepared['w'], prepared['h'], pdir / 'ad.mp4', offset,
                                             loudness=prepared.get('lufs', -16.0))
 
